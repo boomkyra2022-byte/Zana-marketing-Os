@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { timingSafeEqual } from 'node:crypto';
 import { createServiceRoleClient } from '@/lib/supabase/server';
+import { SCORE_DIMENSIONS } from '@/prompts/creative-score';
 
 // Read-only lookup for ZANA ERP (erpos.zanadynasty.com, Content Daily report).
 // The content team analyzes each edited clip in Video Analyzer as usual
@@ -9,7 +10,9 @@ import { createServiceRoleClient } from '@/lib/supabase/server';
 //
 //   GET /api/integrations/erp/clip-scores?ids=<driveFileId>,<driveFileId>,...   (max 30)
 //     Authorization: Bearer $ERP_LINK_SECRET
-//   → { ok: true, results: { <id>: { found, status, score_total, verdict, analyzed_at, video_id, attempts } } }
+//   → { ok: true, results: { <id>: { found, status, score_total, verdict, analyzed_at, video_id, attempts, breakdown } } }
+//
+// `breakdown` = { <dimension key>: { score, max, what_hurts } } for the 7 Creative Score dimensions.
 //
 // `attempts` = how many times that Drive file was analyzed; the latest finished
 // analysis is the one returned. Nothing is written.
@@ -28,7 +31,27 @@ function authorized(header: string | null) {
 }
 
 type VideoRow = { id: string; status: string | null; source_url: string | null; created_at: string };
-type AnalysisRow = { video_id: string; score_total: number | null; verdict: string | null; created_at: string };
+type AnalysisRow = {
+  video_id: string;
+  score_total: number | null;
+  verdict: string | null;
+  created_at: string;
+  score_breakdown: Record<string, { score?: number; what_hurts?: string | null }> | null;
+};
+
+// keep only the numbers + a short 'what hurts' line per dimension
+function slimBreakdown(raw: AnalysisRow['score_breakdown']) {
+  const out: Record<string, { score: number | null; max: number; what_hurts: string | null }> = {};
+  for (const d of SCORE_DIMENSIONS) {
+    const e = raw?.[d.key];
+    out[d.key] = {
+      score: typeof e?.score === 'number' ? e.score : null,
+      max: d.weight,
+      what_hurts: e?.what_hurts ? String(e.what_hurts).slice(0, 200) : null
+    };
+  }
+  return out;
+}
 
 export async function GET(request: Request) {
   if (!process.env.ERP_LINK_SECRET) return NextResponse.json({ error: 'ERP_LINK_SECRET is not set' }, { status: 500 });
@@ -71,7 +94,7 @@ export async function GET(request: Request) {
 
     const { data: analyses, error: aErr } = await supabase
       .from('video_analysis')
-      .select('video_id, score_total, verdict, created_at')
+      .select('video_id, score_total, verdict, created_at, score_breakdown')
       .in('video_id', rows.map((v) => v.id))
       .not('score_total', 'is', null)
       .order('created_at', { ascending: false })
@@ -90,7 +113,8 @@ export async function GET(request: Request) {
       verdict: a.verdict,
       analyzed_at: a.created_at,
       video_id: a.video_id,
-      attempts: rows.length
+      attempts: rows.length,
+      breakdown: slimBreakdown(a.score_breakdown)
     };
   }
 
