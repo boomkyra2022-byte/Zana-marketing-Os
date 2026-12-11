@@ -100,6 +100,10 @@ export default function FlowPromptDirectorClient({ products, personas, ideas, sc
   const [existingScript, setExistingScript] = useState(initialSource?.existingScript ?? '');
   const [sceneMode, setSceneMode] = useState<SceneMode>('AUTO');
   const [manualScenesPerPart, setManualScenesPerPart] = useState(3);
+  // v4 Performance Director modes — defaults follow the user's spec.
+  const [productLock, setProductLock] = useState(true);
+  const [subtitleOn, setSubtitleOn] = useState(true);
+  const [imageFirstFrame, setImageFirstFrame] = useState(false);
 
   const effectiveDuration = (() => {
     const raw = durationCustom ? parseInt(durationCustom, 10) || durationSec : durationSec;
@@ -226,6 +230,9 @@ export default function FlowPromptDirectorClient({ products, personas, ideas, sc
           existing_script: scriptMode !== 'AUTO_SCRIPT' ? existingScript : null,
           scene_mode: sceneMode,
           manual_scenes_per_part: sceneMode === 'MANUAL' ? manualScenesPerPart : undefined,
+          product_lock: productLock,
+          subtitle: subtitleOn,
+          image_first_frame: imageFirstFrame,
           analysis,
           continuity_bible: continuityBible,
           locked_part_numbers: Array.from(lockedPartNumbers),
@@ -338,6 +345,9 @@ export default function FlowPromptDirectorClient({ products, personas, ideas, sc
       setStyleAuto(!fp.style || fp.style.length === 0);
       setScriptMode(fp.script_mode ?? 'AUTO_SCRIPT');
       setExistingScript(fp.inputs?.existing_script ?? '');
+      setProductLock(fp.inputs?.product_lock ?? true);
+      setSubtitleOn(fp.inputs?.subtitle ?? true);
+      setImageFirstFrame(fp.inputs?.image_first_frame ?? false);
       setAnalysis(fp.analysis ?? emptyAnalysis());
       setContinuityBible(fp.continuity_bible ?? emptyContinuity());
       setParts(fp.parts ?? []);
@@ -564,10 +574,38 @@ export default function FlowPromptDirectorClient({ products, personas, ideas, sc
         </div>
 
         <div>
-          <label className="field-label">Scene Mode (ต่อ 1 PART)</label>
+          <label className="field-label">โหมด Master Prompt</label>
+          <div className="space-y-1.5 text-sm">
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={productLock} onChange={(e) => setProductLock(e.target.checked)} />
+              <span>
+                ล็อคสินค้า (STRICT Product Lock)
+                <span className="block text-xs text-gray-500">แปะ Product Lock Block + Negative Prompt กันสินค้าเพี้ยนทุกคลิป — มีผลเมื่อเลือกสินค้า และต้องแนบรูปสินค้าจริงใน Flow ด้วย</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={subtitleOn} onChange={(e) => setSubtitleOn(e.target.checked)} />
+              <span>
+                ใส่ Subtitle ในคลิป
+                <span className="block text-xs text-gray-500">สั่งให้ Flow ฝัง Subtitle ไทยตามเสียงพูด — ปิดไว้ถ้าจะใส่ซับเองตอนตัดต่อ (ระบบจะสั่งเว้นพื้นที่ล่างกลางไว้ให้)</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2">
+              <input type="checkbox" className="mt-1" checked={imageFirstFrame} onChange={(e) => setImageFirstFrame(e.target.checked)} />
+              <span>
+                ใช้ภาพที่แนบเป็นเฟรมแรก (Image-to-Video)
+                <span className="block text-xs text-gray-500">คลิป 1 เริ่มจากภาพที่แนบใน Flow แบบไม่เปลี่ยนองค์ประกอบ ข้อความในภาพถูกล็อก</span>
+              </span>
+            </label>
+          </div>
+          <p className="text-xs text-gray-500 mt-1">เปลี่ยนโหมดแล้วต้องกด Generate ใหม่ — PART ที่ Lock ไว้จะไม่ถูกเปลี่ยน</p>
+        </div>
+
+        <div>
+          <label className="field-label">Beat Mode (ต่อ 1 PART)</label>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => setSceneMode('AUTO')} className={sceneMode === 'AUTO' ? 'btn-primary !px-2.5 !py-1 !text-xs flex-1' : 'btn-secondary !px-2.5 !py-1 !text-xs flex-1'}>
-              AUTO (2-4 scene)
+              AUTO (5-7 beat)
             </button>
             <button type="button" onClick={() => setSceneMode('MANUAL')} className={sceneMode === 'MANUAL' ? 'btn-primary !px-2.5 !py-1 !text-xs flex-1' : 'btn-secondary !px-2.5 !py-1 !text-xs flex-1'}>
               MANUAL
@@ -575,9 +613,9 @@ export default function FlowPromptDirectorClient({ products, personas, ideas, sc
           </div>
           {sceneMode === 'MANUAL' && (
             <select className="mt-1.5" value={manualScenesPerPart} onChange={(e) => setManualScenesPerPart(parseInt(e.target.value, 10))}>
-              {[2, 3, 4].map((n) => (
+              {[2, 3, 4, 5, 6, 7].map((n) => (
                 <option key={n} value={n}>
-                  {n} scene / PART
+                  {n} beat / PART
                 </option>
               ))}
             </select>

@@ -45,7 +45,7 @@ export default async function TeamPage() {
         </div>
       )}
 
-      <TeamManagementClient members={members} currentUserId={user.id} />
+      <TeamManagementClient members={members} currentUserId={user.id} isOwner={myProfile?.role === 'owner'} />
     </div>
   );
 }

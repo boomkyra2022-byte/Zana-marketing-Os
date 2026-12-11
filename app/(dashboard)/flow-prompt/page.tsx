@@ -91,8 +91,8 @@ export default async function FlowPromptPage({ searchParams }: PageProps) {
       <div className="mb-6">
         <h1 className="text-2xl font-bold">Flow Prompt Director</h1>
         <p className="text-gray-500">
-          วิเคราะห์เนื้อหา → ออกแบบ Story Flow + Hook → แบ่งวิดีโอเป็น PART ละ 10 วินาที → สร้าง Google Flow Master Prompt ที่พร้อม copy ไปใช้ได้ทันที
-          ต่อจาก Idea / Script / Storyboard ใน Creative Generator หรือเริ่มเขียนใหม่ก็ได้
+          ZANA AI Video Performance Director — วิเคราะห์ Brief → Hook + Pain + Story Flow → แบ่งเป็นคลิปละ 10 วินาที → Master Prompt ภาษาอังกฤษสำหรับ Google Flow / Veo
+          พร้อมโหมดล็อคสินค้า, Subtitle, แผน Text/กล้องรายจังหวะ และ Negative Prompt ต่อจาก Idea / Script / Storyboard หรือเริ่มเขียนใหม่ก็ได้
         </p>
       </div>
       <FlowPromptDirectorClient

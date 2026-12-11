@@ -8,8 +8,11 @@ import {
   buildContentAnalysisPrompt,
   buildMasterPromptSetPrompt,
   buildRegeneratePartPrompt,
+  renderFlowPartPrompt,
+  DEFAULT_FLOW_RENDER_OPTIONS,
   PROMPT_VERSION_FLOW_DIRECTOR,
-  type FlowPromptPart
+  type FlowPromptPart,
+  type FlowRenderOptions
 } from '@/prompts/flow-prompt-director';
 
 // FLOW PROMPT DIRECTOR — all 4 write actions (analyze / generate / regenerate
@@ -49,43 +52,87 @@ const continuityBibleSchema = z.object({
   visual: z.object({ typography_style: z.string(), motion_language: z.string(), color_treatment: z.string(), editing_energy: z.string() })
 });
 
-const sceneSchema = z.object({
-  scene_number: z.number().int(),
-  time_range: z.string(),
-  purpose: z.string(),
-  visual: z.string(),
-  subject: z.string(),
-  action: z.string(),
-  camera: z.string(),
-  motion_graphic: z.string(),
-  on_screen_text: z.string(),
-  voice_over: z.string(),
-  sound: z.string(),
-  transition: z.string()
+// v4 (Performance Director): text fields are tolerant — a model that returns
+// null / omits an optional-feeling field ("motion_graphic": null on a beat
+// with no graphic) used to fail the whole generation with a 502. Missing or
+// null now becomes '' and the renderer simply skips the line.
+const text = z.preprocess((v) => (v === null || v === undefined ? '' : typeof v === 'string' ? v : String(v)), z.string());
+const textList = z.preprocess((v) => (Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined).map((x) => String(x)) : []), z.array(z.string()));
+
+const overlayTextSchema = z.object({
+  exact_text: text,
+  position: text,
+  font_style: text,
+  font_weight: text,
+  color: text,
+  entrance: text,
+  start_time: text,
+  hold_time: text,
+  exit: text,
+  purpose: text,
+  do_not_cover: text
 });
 
-const editingStyleSchema = z.object({
-  pacing: z.string(),
-  typography: z.string(),
-  sfx: z.string()
+const sceneSchema = z.object({
+  scene_number: z.number().int(),
+  time_range: text,
+  purpose: text,
+  visual: text,
+  subject: text,
+  action: text,
+  camera: text,
+  motion_graphic: text,
+  on_screen_text: text,
+  voice_over: text,
+  sound: text,
+  transition: text,
+  overlay_text: overlayTextSchema.nullable().optional()
+});
+
+const editingStyleSchema = z.preprocess(
+  (v) => (v && typeof v === 'object' ? v : {}),
+  z.object({
+    pacing: text,
+    typography: text,
+    sfx: text
+  })
+);
+
+const cameraPlanSchema = z.object({
+  shot_size: text,
+  camera_height: text,
+  camera_angle: text,
+  lens_feeling: text,
+  primary_movement: text,
+  movement_speed: text,
+  focus_behavior: text,
+  ending_composition: text
 });
 
 const partSchema = z.object({
   part_number: z.number().int(),
-  time_range: z.string(),
-  part_purpose: z.string(),
-  emotion: z.string(),
-  micro_cta: z.string(),
-  scenes: z.array(sceneSchema),
-  full_voice_over: z.string(),
-  on_screen_text: z.array(z.string()),
+  time_range: text,
+  part_purpose: text,
+  emotion: text,
+  micro_cta: text,
+  scenes: z.array(sceneSchema).min(1),
+  full_voice_over: text,
+  on_screen_text: textList,
   editing_style: editingStyleSchema,
-  retention_device: z.string(),
-  continuity_note: z.string(),
-  negative_instructions: z.string(),
-  final_feel: z.string(),
-  handoff_to_next: z.string(),
-  prompt_text: z.string()
+  retention_device: text,
+  continuity_note: text,
+  negative_instructions: text,
+  final_feel: text,
+  handoff_to_next: text,
+  // v4: rendered server-side by renderFlowPartPrompt(); whatever the model
+  // puts here (it is told not to) is overwritten.
+  prompt_text: text,
+  selling_point: text,
+  style_mode: text,
+  start_frame: text,
+  end_frame: text,
+  camera_plan: cameraPlanSchema.nullable().optional(),
+  subtitle_phrases: textList
 });
 
 const analyzeRequestSchema = z.object({
@@ -123,7 +170,13 @@ const generateRequestSchema = z.object({
   script_mode: z.enum(['AUTO_SCRIPT', 'IMPROVE_SCRIPT', 'EXACT_SCRIPT']),
   existing_script: z.string().nullable().optional(),
   scene_mode: z.enum(['AUTO', 'MANUAL']).default('AUTO'),
-  manual_scenes_per_part: z.number().int().min(2).max(4).optional(),
+  manual_scenes_per_part: z.number().int().min(2).max(8).optional(),
+  // v4 modes — "โหมดล็อคสินค้า" / "ใส่ Subtitle" / Image-to-Video first frame.
+  // Defaults match the user's spec (lock ON, subtitle ON) so older clients
+  // that don't send these still get the new behavior.
+  product_lock: z.boolean().default(true),
+  subtitle: z.boolean().default(true),
+  image_first_frame: z.boolean().default(false),
   analysis: analysisSchema,
   continuity_bible: continuityBibleSchema,
   locked_part_numbers: z.array(z.number().int()).default([]),
@@ -224,6 +277,9 @@ async function handleGenerate(supabase: SupabaseClient, userId: string, input: z
   const existingParts = input.existing_parts as FlowPromptPart[];
   const lockedParts = existingParts.filter((p) => input.locked_part_numbers.includes(p.part_number));
 
+  const renderOptions: FlowRenderOptions = { productLock: input.product_lock, subtitle: input.subtitle, imageFirstFrame: input.image_first_frame };
+  const productNameForRender = ctx.product?.product_name ?? input.continuity_bible.product.name ?? null;
+
   const { system, user: userPrompt } = buildMasterPromptSetPrompt({
     analysis: input.analysis,
     continuityBible: input.continuity_bible,
@@ -242,7 +298,8 @@ async function handleGenerate(supabase: SupabaseClient, userId: string, input: z
     sceneMode: input.scene_mode,
     manualScenesPerPart: input.manual_scenes_per_part,
     lockedParts: lockedParts.map((p) => ({ index: p.part_number, part: p })),
-    directorCommand: input.director_command ?? undefined
+    directorCommand: input.director_command ?? undefined,
+    renderOptions
   });
 
   let aiText: string;
@@ -257,6 +314,7 @@ async function handleGenerate(supabase: SupabaseClient, userId: string, input: z
   }
 
   let aiParts: z.infer<typeof partSchema>[];
+  // (prompt_text inside aiParts is ignored — see renderFlowPartPrompt below)
   try {
     const rawJson = JSON.parse(aiText);
     const validated = z.object({ parts: z.array(partSchema) }).safeParse(rawJson);
@@ -279,7 +337,20 @@ async function handleGenerate(supabase: SupabaseClient, userId: string, input: z
     if (!generated) {
       return NextResponse.json({ error: `AI ไม่ได้สร้าง PART ${n} มาให้ — ลอง Generate ใหม่อีกครั้ง` }, { status: 502 });
     }
-    finalParts.push(generated);
+    // v4: the Master Prompt is assembled in code so the Product Lock block,
+    // subtitle spec, quality standard and negative prompt are always present
+    // word-for-word. part_number is forced to the slot it fills.
+    const planned: FlowPromptPart = { ...generated, part_number: n };
+    planned.prompt_text = renderFlowPartPrompt(planned, {
+      totalParts: input.prompt_count,
+      platform: input.platform,
+      aspectRatio: input.aspect_ratio,
+      coreMessage: input.analysis.core_message,
+      target: input.analysis.target_audience,
+      productName: productNameForRender,
+      options: renderOptions
+    });
+    finalParts.push(planned);
   }
 
   let scriptFidelityWarning: string | null = null;
@@ -379,7 +450,16 @@ async function handleRegeneratePart(supabase: SupabaseClient, userId: string, in
 
   const otherPartsSummary = parts
     .filter((p) => p.part_number !== input.part_number)
-    .map((p) => ({ part_number: p.part_number, part_purpose: p.part_purpose, final_feel: p.final_feel }));
+    .map((p) => ({ part_number: p.part_number, part_purpose: p.part_purpose, final_feel: p.final_feel, start_frame: p.start_frame, end_frame: p.end_frame }));
+
+  // Modes chosen when the set was generated (saved in flow_prompts.inputs).
+  // Projects generated before v4 have no such keys -> spec defaults.
+  const savedInputs = (project.inputs ?? {}) as { product_lock?: boolean; subtitle?: boolean; image_first_frame?: boolean };
+  const renderOptions: FlowRenderOptions = {
+    productLock: savedInputs.product_lock ?? DEFAULT_FLOW_RENDER_OPTIONS.productLock,
+    subtitle: savedInputs.subtitle ?? DEFAULT_FLOW_RENDER_OPTIONS.subtitle,
+    imageFirstFrame: savedInputs.image_first_frame ?? DEFAULT_FLOW_RENDER_OPTIONS.imageFirstFrame
+  };
 
   const analysis = project.analysis;
   const continuityBible = project.continuity_bible;
@@ -400,7 +480,8 @@ async function handleRegeneratePart(supabase: SupabaseClient, userId: string, in
     targetTimeRange: currentPart.time_range,
     currentPart,
     otherPartsSummary,
-    directorCommand: input.director_command ?? undefined
+    directorCommand: input.director_command ?? undefined,
+    renderOptions
   });
 
   let aiText: string;
@@ -414,14 +495,24 @@ async function handleRegeneratePart(supabase: SupabaseClient, userId: string, in
     return NextResponse.json({ error: 'เกิดข้อผิดพลาดในการ Regenerate PART นี้' }, { status: 500 });
   }
 
-  let newPart: z.infer<typeof partSchema>;
+  let newPart: FlowPromptPart;
   try {
     const rawJson = JSON.parse(aiText);
     const validated = partSchema.safeParse(rawJson);
     if (!validated.success) {
       return NextResponse.json({ error: 'AI response did not match expected schema', details: validated.error.flatten() }, { status: 502 });
     }
-    newPart = validated.data;
+    // Slot identity comes from the request, not from the model.
+    newPart = { ...validated.data, part_number: input.part_number, time_range: currentPart.time_range };
+    newPart.prompt_text = renderFlowPartPrompt(newPart, {
+      totalParts: project.prompt_count ?? parts.length,
+      platform: project.platform,
+      aspectRatio: project.aspect_ratio,
+      coreMessage: analysis.core_message ?? '',
+      target: analysis.target_audience ?? '',
+      productName: continuityBible.product?.name ?? null,
+      options: renderOptions
+    });
   } catch {
     return NextResponse.json({ error: 'AI response was not valid JSON' }, { status: 502 });
   }

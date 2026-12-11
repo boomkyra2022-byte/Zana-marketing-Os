@@ -657,3 +657,37 @@ Removed:
 - [ ] **ยังไม่ build-test / deploy** — เซสชันนี้รัน `npm run build` ไม่ได้ ต้องรันก่อน push
 - [ ] ทดสอบจริงหลัง deploy: (1) `/hook-generator` เลือกสาย/ค้นหา/Copy ได้ (2) ให้ AI คิด Hook กับสินค้าจริง — ไม่มีราคา/เคลมที่ไม่มีในข้อมูล (3) Video Prompt Studio Step 8 เลือก Hook → Generate → prompt มี section "HOOK & CLOSING LINE" พร้อมประโยคตรงตัว
 - ⚠ **ข้อจำกัดที่เปิดเผย**: (a) Hook ที่ AI เขียนไม่ได้บันทึกเก็บ — refresh แล้วหาย ต้อง copy เอง (b) ยังไม่มีการผูกผล performance (hook rate/CTR) กลับมาที่ Hook แต่ละประโยค — ระบบยังไม่รู้ว่าสายไหนชนะจริง (c) ประโยคในคลังบางตัวลงท้าย "ค่ะ" ตามเอกสารต้นฉบับ — ถ้าใช้เสียงผู้ชายต้องแก้คำเองหรือใช้ AI ปรับ (d) สายที่พูดถึงโปร/คูปอง/ตะกร้า เขียนมาสำหรับ TikTok Shop — ถ้าใช้กับ Meta Ads ที่ปิดการขายทางแชท/โทร ต้องแก้ CTA
+
+## Flow Prompt Director v4 — "ZANA AI VIDEO PERFORMANCE DIRECTOR" (2026-10-03, explicit user request: "ปรับแต่ง Flow Prompt ในระบบให้เป็นตัวนี้ เพราะมันมีโหมดล็อคสินค้า ใส่ Subtitle" พร้อมแปะ instruction 34 หัวข้อ)
+
+เปลี่ยนกติกา creative ของ Flow Prompt Director (หน้า `/flow-prompt`) เป็นชุด instruction ของผู้ใช้ — pipeline เดิม (Analyze → Generate ทุก PART → Regenerate ราย PART), Continuity Bible, Lock PART, Director Command, Script Mode และตาราง `flow_prompts` **ไม่เปลี่ยน** ไม่มี migration, ไม่มี dependency ใหม่
+
+- [x] `prompts/flow-prompt-director.ts` — เขียนใหม่เป็น `flow-prompt-director-v4`:
+  - system prompt ทั้ง 3 ตัวใช้กติกาจากเอกสารผู้ใช้: Primary Goal, Performance Story Structure, ห้ามเปิดด้วย Logo/Packshot/Greeting, Product Lock + Unseen Area + Product Motion, Person Identity Lock, Text System 2 layer + Text Effect Standard (11 ช่อง), Fast Editing 0.8-1.2s, Camera Rule (8 ช่อง, 1 movement หลัก), Native/UGC, Spray/Liquid physics, Scent visualization, Voice/Sound, Claim Rule, โครง 10s / 30s (3 คลิป), Continuity (end frame = start frame คลิปถัดไป), Command Density, Motion Priority, Anti-Static, Anti-AI Look, Final Quality Check, Philosophy
+  - **เปลี่ยนโครงสร้างสำคัญ: `prompt_text` ไม่ได้ให้ AI เขียนแล้ว** — AI ส่งแผนโครงสร้าง (beats, camera_plan, overlay_text, start/end frame, subtitle_phrases) แล้ว `renderFlowPartPrompt()` ประกอบ Master Prompt ภาษาอังกฤษในโค้ด เหตุผล: Product Lock Block (หัวข้อ 30), Negative Prompt (หัวข้อ 28), Quality Standard (หัวข้อ 27), สเปก Subtitle (หัวข้อ 11) ต้องอยู่ครบคำต่อคำทุกคลิป — ให้โมเดลเขียนเองจะตกหล่น/เรียบเรียงใหม่เป็นบางครั้ง และลด output ลงครึ่งหนึ่ง (เดิมโมเดลเขียนทุก scene 2 รอบ)
+  - field ใหม่ใน `FlowPromptPart`/`FlowSceneDetail` เป็น optional ทั้งหมด — โปรเจกต์ v3 ที่บันทึกไว้เปิดได้ตามเดิม (prompt_text เก่าไม่ถูกแตะจนกว่าจะ Generate/Regenerate ใหม่)
+- [x] `app/api/tools/flow-prompt/generate/route.ts` — schema รับ field ใหม่, รับโหมด `product_lock` / `subtitle` / `image_first_frame` (default true/true/false), render `prompt_text` ฝั่ง server ทั้ง generate และ regenerate_part (regenerate อ่านโหมดจาก `flow_prompts.inputs` ที่บันทึกไว้), field ข้อความทน null/ไม่ส่งมา (เดิม AI ส่ง null ช่องเดียวก็ 502 ทั้งชุด), `manual_scenes_per_part` max 4 → 8
+- [x] `components/flow-prompt-director-client.tsx` — เพิ่มกล่อง "โหมด Master Prompt": ล็อคสินค้า (เปิดเป็นค่าเริ่มต้น), ใส่ Subtitle ในคลิป (เปิดเป็นค่าเริ่มต้น), ใช้ภาพที่แนบเป็นเฟรมแรก; Scene Mode → Beat Mode (AUTO 5-7 beat, MANUAL 2-7); โหลดโปรเจกต์เก่าแล้วคืนค่าโหมดที่ใช้ตอนสร้าง
+- [x] `app/(dashboard)/flow-prompt/page.tsx` — คำอธิบายหน้า
+- [x] type-check ผ่าน (`tsc --noEmit` กับ dependency จริงของโปรเจกต์ ในสำเนาไฟล์ที่เกี่ยวข้อง) + รัน `renderFlowPartPrompt()` กับข้อมูลตัวอย่างดูผลจริงแล้ว
+- [ ] **ยังไม่ได้ `npm run build` เต็มโปรเจกต์ / deploy / ทดสอบกับ AI จริง** — ยังไม่เคยยิง OpenAI ด้วย system prompt v4 ต้องทดสอบหลัง deploy: Analyze → Generate 30s (3 คลิป) → ตรวจว่า (1) ทุกคลิปขึ้นต้นด้วย PRODUCT PRESERVATION MODE (2) มี DYNAMIC SUBTITLE + วลีไทยครบ (3) END FRAME คลิป N ตรงกับ START FRAME คลิป N+1 (4) ไม่มีราคา/เคลมที่ไม่ได้ให้ (5) Regenerate ราย PART ยังทำงาน
+- ⚠ **ข้อจำกัดที่เปิดเผย**:
+  - (a) Product Lock เป็น "คำสั่งในข้อความ" — แอปนี้ไม่ได้ส่งรูปเข้า Flow ให้ ผู้ใช้ต้องแนบรูปสินค้าจริงใน Flow เอง ถ้าไม่แนบ Block นี้ไม่มีอะไรให้ล็อก
+  - (b) Subtitle ไทยที่ให้ Veo/Flow ฝังเอง ตัวอักษรไทยอาจเพี้ยน/สะกดผิดได้ (ข้อจำกัดของโมเดลวิดีโอ ไม่ใช่ของ prompt) — ถ้าเพี้ยนให้ปิดโหมด Subtitle แล้วใส่ซับใน Editor ของระบบแทน; เช่นเดียวกับ overlay text ไทย
+  - (c) หัวข้อ 29 ของเอกสาร (Output A-G) ถูกแมปเข้า UI เดิม: A/B = การ์ด Analysis, C/D/E = TIMELINE/VOICE/TEXT/SUBTITLE ใน Master Prompt + ตาราง beat, F = Master Prompt, G = section EDITING — ไม่ได้ทำหน้าจอแยก 7 ส่วน
+  - (d) หน้านี้รับ Brief เป็นข้อความเท่านั้น ยังอัปโหลดรูปให้ AI ดูไม่ได้ — โหมด Image-to-Video จึงเป็นแค่คำสั่งล็อกเฟรมแรก AI ไม่เห็นภาพจริง
+  - (e) วิดีโอ 50-60 วินาที (5-6 คลิป × 5-7 beat) output ยาว อาจชน timeout 170s กับโมเดลช้า — ถ้าเจอให้ใช้ MANUAL 4 beat หรือสร้างทีละ 30 วินาที
+
+## Prompt Library — เพิ่ม "MASTER PROMPT — ZANA BATCH CREATIVE ADS SYSTEM (10 IMAGES)" (2026-10-07, explicit user request: "เพิ่มลงใน Prompt library ด้วย" พร้อมแปะ prompt เต็ม)
+
+- [x] `supabase/migrations/0028_batch_creative_ads_prompt.sql` — เพิ่ม 1 แถวใน `prompt_library` กลุ่มใหม่ "ZANA Batch Creative Ads — ภาพโฆษณา 10 ภาพในคำสั่งเดียว" (aspect_ratio 4:5) เนื้อ prompt verbatim ตามที่ผู้ใช้แปะ ใช้ dollar-quote + `where not exists` แบบเดียวกับ 0024-0027 (ตรวจชื่อคอลัมน์กับ `0024_prompt_library.sql` แล้ว — ตรง) วางในโฟลเดอร์โปรเจกต์แล้ว
+- [ ] **ยังไม่ได้รันบน Supabase จริง** — ต้องรันไฟล์นี้ใน Supabase SQL Editor ของโปรเจกต์ Marketing OS (ไม่ต้อง build/deploy — เป็นข้อมูลอย่างเดียว) บัญชี Supabase ที่เชื่อมกับ Claude ในเซสชันนี้ไม่มีสิทธิ์เข้าโปรเจกต์นี้ จึงรันแทนไม่ได้
+
+## Settings → จัดการทีม: Owner ตั้งรหัสผ่านใหม่ให้ทุกคนได้ (2026-10-21, explicit user request: "อยากให้ Owner สามารถแก้ไขรหัสผ่านของทุกคนได้ เพราะว่า Owner เป็นคนสร้างรหัสแล้วส่งให้ทุกคนใช้")
+
+- [x] `app/(dashboard)/settings/team/actions.ts` — `requireOwner()` (role = owner และ status = approved เท่านั้น — admin ทำไม่ได้ กันแอดมินยึดบัญชีคนอื่นรวมถึงบัญชี Owner) + `setMemberPassword(userId, newPassword)`: เว้นว่าง = สุ่มรหัส 14 ตัว (ใช้ `generateTempPassword()` เดิม), ยาว 8–72 ตัว, ตั้งผ่าน `auth.admin.updateUserById` (service role) แล้วคืนรหัสให้แสดงครั้งเดียว; บันทึก `activity_logs` action `owner_set_member_password` โดย **ไม่เก็บรหัสผ่าน**
+- [x] `app/(dashboard)/settings/team/page.tsx` — ส่ง `isOwner` ให้ client
+- [x] `components/team-management-client.tsx` — ปุ่ม "ตั้งรหัสใหม่" ทุกแถว (เห็นเฉพาะ Owner) → กล่องด้านล่างตาราง: พิมพ์รหัสเองหรือเว้นว่างให้สุ่ม → แสดงอีเมล + รหัสใหม่ครั้งเดียว + ปุ่ม Copy
+- [x] type-check ผ่าน (ไฟล์ที่แก้ + dependency จริงของโปรเจกต์) · ไม่มี migration / dependency ใหม่
+- [ ] ยังไม่ build เต็ม / deploy / ทดสอบบนเว็บจริง
+- ⚠ หมายเหตุ: บัญชีที่ล็อกอินอยู่ในภาพหน้าจอที่ผู้ใช้ส่งมา (boomkyra2022@gmail.com) มีสิทธิ์ **Admin** ไม่ใช่ Owner — ต้องล็อกอินด้วยบัญชี Owner (saboom_saboom@outlook.com) ถึงจะเห็นปุ่ม · การตั้งรหัสใหม่ไม่ได้บังคับ logout session ที่เปิดค้างอยู่ของคนนั้น (Supabase จะใช้รหัสใหม่ตอนล็อกอินครั้งถัดไป)

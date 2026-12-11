@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { createTeamMember, updateMemberRole, updateMemberStatus, removeMember } from '@/app/(dashboard)/settings/team/actions';
+import { createTeamMember, updateMemberRole, updateMemberStatus, removeMember, setMemberPassword } from '@/app/(dashboard)/settings/team/actions';
 
 const ROLE_OPTIONS = [
   { value: 'viewer', label: 'Viewer (ดูอย่างเดียว)' },
@@ -29,7 +29,7 @@ const STATUS_LABEL: Record<string, { label: string; className: string }> = {
   rejected: { label: 'ปฏิเสธ', className: 'bg-red-100 text-red-800' }
 };
 
-export default function TeamManagementClient({ members, currentUserId }: { members: Member[]; currentUserId: string }) {
+export default function TeamManagementClient({ members, currentUserId, isOwner }: { members: Member[]; currentUserId: string; isOwner: boolean }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [creating, setCreating] = useState(false);
@@ -38,6 +38,13 @@ export default function TeamManagementClient({ members, currentUserId }: { membe
   const [role, setRole] = useState('creator');
   const [error, setError] = useState('');
   const [created, setCreated] = useState<{ email: string; tempPassword: string } | null>(null);
+  // Owner-only password reset (inline panel under the table).
+  const [pwTarget, setPwTarget] = useState<Member | null>(null);
+  const [pwValue, setPwValue] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwResult, setPwResult] = useState<{ email: string; password: string } | null>(null);
+  const [pwCopied, setPwCopied] = useState(false);
 
   async function handleCreate() {
     setError('');
@@ -96,6 +103,41 @@ export default function TeamManagementClient({ members, currentUserId }: { membe
         setError(err.message || 'ลบผู้ใช้ไม่สำเร็จ');
       }
     });
+  }
+
+  function openPasswordPanel(member: Member) {
+    setPwTarget(member);
+    setPwValue('');
+    setPwError('');
+    setPwResult(null);
+    setPwCopied(false);
+  }
+
+  async function handleSetPassword() {
+    if (!pwTarget) return;
+    setPwError('');
+    setPwResult(null);
+    setPwSaving(true);
+    try {
+      const result = await setMemberPassword(pwTarget.id, pwValue);
+      setPwResult({ email: result.email || pwTarget.email, password: result.password });
+      setPwValue('');
+    } catch (err: any) {
+      setPwError(err.message || 'ตั้งรหัสผ่านไม่สำเร็จ');
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
+  async function copyPassword() {
+    if (!pwResult) return;
+    try {
+      await navigator.clipboard.writeText(`อีเมล: ${pwResult.email}\nรหัสผ่าน: ${pwResult.password}`);
+      setPwCopied(true);
+      setTimeout(() => setPwCopied(false), 2000);
+    } catch {
+      setPwError('Copy ไม่สำเร็จ — เลือกข้อความแล้ว copy เองได้');
+    }
   }
 
   // Pending members surfaced first — an admin opening this page after
@@ -202,6 +244,11 @@ export default function TeamManagementClient({ members, currentUserId }: { membe
                         ปฏิเสธ
                       </button>
                     )}
+                    {isOwner && (
+                      <button className="text-accentBlue" disabled={isPending || pwSaving} onClick={() => openPasswordPanel(m)}>
+                        ตั้งรหัสใหม่
+                      </button>
+                    )}
                     {m.id !== currentUserId && (
                       <button className="text-red-600" disabled={isPending} onClick={() => handleRemove(m.id)}>
                         ลบ
@@ -214,6 +261,59 @@ export default function TeamManagementClient({ members, currentUserId }: { membe
           </tbody>
         </table>
       </div>
+
+      {isOwner && pwTarget && (
+        <div className="card p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold">ตั้งรหัสผ่านใหม่</h2>
+              <p className="text-sm text-gray-500">
+                {pwTarget.full_name || '—'} · <span className="font-mono">{pwTarget.email}</span>
+              </p>
+            </div>
+            <button className="text-sm text-gray-500" onClick={() => setPwTarget(null)}>
+              ปิด
+            </button>
+          </div>
+
+          {!pwResult && (
+            <>
+              <div className="max-w-md">
+                <label className="field-label">รหัสผ่านใหม่</label>
+                <input
+                  type="text"
+                  autoComplete="new-password"
+                  value={pwValue}
+                  onChange={(e) => setPwValue(e.target.value)}
+                  placeholder="เว้นว่าง = ให้ระบบสุ่มรหัสให้"
+                  maxLength={72}
+                />
+                <p className="text-xs text-gray-500 mt-1">อย่างน้อย 8 ตัวอักษร · รหัสเดิมใช้ไม่ได้ทันทีหลังกดบันทึก</p>
+              </div>
+              {pwError && <div className="text-red-600 text-sm">{pwError}</div>}
+              <button className="btn-primary" disabled={pwSaving || (pwValue.length > 0 && pwValue.trim().length < 8)} onClick={handleSetPassword}>
+                {pwSaving ? 'กำลังบันทึก...' : pwValue ? 'บันทึกรหัสผ่านนี้' : 'สุ่มรหัสผ่านใหม่'}
+              </button>
+            </>
+          )}
+
+          {pwResult && (
+            <div className="card p-4 bg-surface text-sm space-y-1">
+              <div className="font-semibold text-accentGreen">ตั้งรหัสผ่านใหม่สำเร็จ — คัดลอกไปส่งให้เจ้าของบัญชีตอนนี้เลย (หน้านี้จะไม่แสดงรหัสนี้อีก)</div>
+              <div>
+                อีเมล: <span className="font-mono">{pwResult.email}</span>
+              </div>
+              <div>
+                รหัสผ่าน: <span className="font-mono font-semibold">{pwResult.password}</span>
+              </div>
+              <button className="btn-secondary mt-2" onClick={copyPassword}>
+                {pwCopied ? '✓ Copy แล้ว' : 'Copy อีเมล + รหัสผ่าน'}
+              </button>
+              {pwError && <div className="text-red-600 text-sm">{pwError}</div>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

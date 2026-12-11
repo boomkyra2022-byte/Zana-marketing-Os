@@ -3,7 +3,7 @@
 **Backup วันที่:** 2026-09-24 (อัปเดตล่าสุด) — สร้างขึ้นเพื่อให้สั่งงานต่อในแชทใหม่ได้ทันที ถ้าแชทนี้หายหรือโดนลบ
 
 **สำคัญ:** งานจริงทั้งหมด (โค้ด, migration, เอกสาร) ถูกบันทึกลงไฟล์ในโฟลเดอร์
-`E:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork` อยู่แล้ว — **ไม่ได้อยู่แค่ในแชท** ต่อให้แชทนี้
+`D:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork` อยู่แล้ว — **ไม่ได้อยู่แค่ในแชท** ต่อให้แชทนี้
 หายไป งานไม่หายไปด้วย ไฟล์นี้มีไว้แค่ช่วยให้ Claude แชทใหม่ "อ่านสถานะโปรเจกต์ได้เร็วขึ้น"
 โดยไม่ต้องไล่โค้ดทั้งหมดใหม่ตั้งแต่ต้น
 
@@ -11,7 +11,7 @@
 
 เปิดแชทใหม่แล้วพิมพ์ทำนองนี้:
 
-> อ่านไฟล์ `E:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork\PROJECT_HANDOFF.md` และ
+> อ่านไฟล์ `D:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork\PROJECT_HANDOFF.md` และ
 > `TODO.md` ในโฟลเดอร์เดียวกัน เพื่อดูสถานะโปรเจกต์ ZANA Marketing OS V2 ก่อน
 > แล้วช่วย [งานที่ต้องการ]
 
@@ -23,7 +23,7 @@
 - **Stack:** Next.js 14.2.15 (App Router) + TypeScript strict + Supabase (Postgres + Auth + Storage) + Tailwind
 - **Repo:** `boomkyra2022-byte/Zana-marketing-Os` บน GitHub
 - **Deploy:** Vercel (แผน Hobby — จำกัด 12 Serverless Functions), โดเมนจริง `mktos.zanadynasty.com`
-- **โฟลเดอร์โปรเจกต์ในเครื่อง:** `E:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork`
+- **โฟลเดอร์โปรเจกต์ในเครื่อง:** `D:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork`
 - **บันทึกงานทั้งหมดแบบละเอียด:** `TODO.md` ในโฟลเดอร์เดียวกัน (ไฟล์ยาวมาก ~500+ บรรทัด
   ไล่ตั้งแต่ Phase 1 จนถึงงานล่าสุด — เป็น source of truth ที่แท้จริงของทุกฟีเจอร์/บั๊กที่แก้ไปแล้ว)
 
@@ -36,7 +36,7 @@
 - **Claude (ในเซสชันนี้) ไม่มี bash/shell access โดยตรงกับเครื่องผู้ใช้** — ผู้ใช้เป็นคนรัน
   `npm install` / `npm run build` / `git add,commit,push` เองผ่าน PowerShell 5.1
   (คำสั่งต้องคั่นด้วย `;` ไม่ใช่ `&&`) และรัน SQL ผ่าน Supabase SQL Editor/Table Editor เอง
-- **ทุกครั้งที่ให้คำสั่ง deploy ต้องใส่ `cd E:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork` นำหน้าเสมอ** (ผู้ใช้ขอไว้)
+- **ทุกครั้งที่ให้คำสั่ง deploy ต้องใส่ `cd D:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork` นำหน้าเสมอ** (ผู้ใช้ขอไว้)
 - **Claude ไม่สามารถ login เข้าเว็บแทนผู้ใช้ได้** (นโยบายห้ามกรอกรหัสผ่าน แม้ได้รับอนุญาต) — การตรวจสอบหน้าที่ต้อง login
   ต้องให้ผู้ใช้เช็คเองหรือ Claude ตรวจผ่านการอ่านโค้ดแทน
 
@@ -65,6 +65,21 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 **งานล่าสุด (2026-10-02): Hook Library** — คลัง 300 Hook 15 สาย + AI ปรับตามสินค้า อยู่ 2 ที่: หน้า `/hook-generator`
 และ Step 8 "Hook" ใน AI Video Prompt Studio (ประโยคที่เลือกถูกล็อกลง Master Prompt) รายละเอียดไฟล์อยู่ท้าย `TODO.md` หัวข้อ
 "Hook Library" — **ยังไม่ยืนยันว่า build ผ่าน/deploy แล้ว ถามก่อนถ้ายังไม่เคยถาม** (ไม่มี migration/dependency ใหม่)
+
+**งานล่าสุด (2026-10-03): Flow Prompt Director v4** — เปลี่ยนกติกาเป็น "ZANA AI Video Performance Director" ตาม instruction
+34 หัวข้อของผู้ใช้ มีโหมดล็อคสินค้า / Subtitle / Image-to-Video และ **Master Prompt ถูกประกอบในโค้ด** (`renderFlowPartPrompt()`
+ใน `prompts/flow-prompt-director.ts`) ไม่ได้ให้ AI เขียนเองแล้ว รายละเอียดท้าย `TODO.md` — **type-check ผ่านแล้ว แต่ยังไม่ยืนยัน
+build/deploy และยังไม่เคยทดสอบกับ AI จริง ถามก่อนถ้ายังไม่เคยถาม**
+
+**ตรวจสถานะล่าสุด (2026-10-21) หลังลง Windows ใหม่ — โฟลเดอร์โปรเจกต์ย้ายจาก E: มาเป็น `D:\WEB\ZANA_Marketing_OS_V2_Claude_Cowork`**
+(เทียบไฟล์จริงกับ git index + `.git/logs/HEAD`; ไม่มี shell ให้รัน `git status` ตรงๆ)
+- branch `main` — pull ล่าสุด 2026-10-15 (fast-forward) ได้ **AI Sales Chat (Messenger)** และ **TikTok Downloader** เข้ามาแล้ว;
+  commit 2026-10-08 ระบุว่า **รัน migration `0029_ai_sales_chat.sql` บน production แล้ว** (AI ตอบอัตโนมัติยังปิดเป็นค่าเริ่มต้น)
+  — อ่าน `docs/AI_CHAT_DELIVERY.md` ก่อนแตะโมดูลนี้ ห้ามสร้างซ้ำ
+- **ยังไม่ commit / ยังไม่ deploy**: Flow Prompt Director v4 (`prompts/flow-prompt-director.ts`, `app/api/tools/flow-prompt/generate/route.ts`,
+  `components/flow-prompt-director-client.tsx`, `app/(dashboard)/flow-prompt/page.tsx`), `supabase/migrations/0028_batch_creative_ads_prompt.sql`
+  (untracked), `TODO.md`, `PROJECT_HANDOFF.md`, `docs/ZANA_COLORING_*` (untracked)
+- ⚠ `META_APP_SECRET.txt` อยู่ที่ root โปรเจกต์ ไม่ถูก track — เพิ่มชื่อไฟล์นี้ใน `.gitignore` แล้ว ห้าม commit; ค่าจริงควรอยู่ใน `.env.local` / Vercel env
 
 ## 4. รายการที่ต้องเช็ค/ทำต่อ (pending)
 

@@ -20,6 +20,24 @@ async function requireAdmin() {
   return { supabase, user };
 }
 
+// Owner-only — explicit user request 2026-10-21: "อยากให้ Owner สามารถแก้ไข
+// รหัสผ่านของทุกคนได้ เพราะว่า Owner เป็นคนสร้างรหัสแล้วส่งให้ทุกคนใช้".
+// Deliberately stricter than requireAdmin(): an admin must not be able to take
+// over another account (including the owner's) by resetting its password.
+async function requireOwner() {
+  const supabase = createClient();
+  const {
+    data: { user }
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error('กรุณาล็อกอินก่อน');
+
+  const { data: profile } = await supabase.from('profiles').select('role, status').eq('id', user.id).single();
+  if (!profile || profile.role !== 'owner' || profile.status !== 'approved') {
+    throw new Error('เฉพาะ Owner เท่านั้นที่ตั้งรหัสผ่านให้ผู้อื่นได้');
+  }
+  return { supabase, user };
+}
+
 function generateTempPassword(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%';
   const bytes = randomBytes(16);
@@ -70,6 +88,43 @@ export async function createTeamMember(formData: FormData): Promise<{ email: str
 
   revalidatePath('/settings/team');
   return { email, tempPassword };
+}
+
+// Sets a new password for any member (owner only). Empty newPassword = generate
+// one. The password is returned once so the owner can send it; it is never
+// stored or logged by this app (Supabase Auth keeps only the hash).
+export async function setMemberPassword(userId: string, newPassword: string): Promise<{ email: string; password: string }> {
+  const { supabase, user } = await requireOwner();
+
+  const id = String(userId || '').trim();
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error('ไม่พบผู้ใช้');
+
+  const password = String(newPassword || '').trim() || generateTempPassword();
+  if (password.length < 8) throw new Error('รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร');
+  if (password.length > 72) throw new Error('รหัสผ่านยาวเกิน 72 ตัวอักษร');
+
+  let serviceClient;
+  try {
+    serviceClient = createServiceRoleClient();
+  } catch {
+    throw new Error('ยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY — ตั้งรหัสผ่านให้ผู้อื่นจากหน้านี้ไม่ได้');
+  }
+
+  const { data, error } = await serviceClient.auth.admin.updateUserById(id, { password });
+  if (error) throw new Error(error.message || 'ตั้งรหัสผ่านไม่สำเร็จ');
+
+  // Audit trail without the password itself. Best-effort: a logging failure
+  // must not report a successful password change as failed.
+  await supabase.from('activity_logs').insert({
+    user_id: user.id,
+    action: 'owner_set_member_password',
+    entity_type: 'profile',
+    entity_id: id,
+    new_value: { generated: !String(newPassword || '').trim() },
+    reason: 'Owner set a new password from Settings → จัดการทีม'
+  });
+
+  return { email: data?.user?.email ?? '', password };
 }
 
 export async function updateMemberRole(userId: string, role: string): Promise<void> {
