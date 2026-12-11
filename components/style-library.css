@@ -1,0 +1,78 @@
+@import url('https://fonts.googleapis.com/css2?family=Bai+Jamjuree:wght@600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap');
+
+/* JANGZANA Style Library (/style-library) — same look as the claude.ai
+   artifact it replaces. Everything is scoped under .sl with --sl- tokens so
+   nothing leaks into the app shell. Light by default; follows the OS dark
+   preference and an explicit html[data-theme]. */
+
+.sl {
+  --sl-bg: #f4f5fb; --sl-surface: #ffffff; --sl-sunk: #eceef7; --sl-ink: #121633; --sl-muted: #5b6286; --sl-line: #dce0ee;
+  --sl-accent: #5b3df5; --sl-accent-ink: #ffffff; --sl-neon: #13b5d1; --sl-warn: #a15c00; --sl-warn-soft: #fbefd9; --sl-ok: #157a52; --sl-ok-soft: #ddf3ea;
+  --sl-head: 'Bai Jamjuree', 'IBM Plex Sans Thai', system-ui, sans-serif;
+  --sl-body: 'IBM Plex Sans Thai', system-ui, sans-serif;
+  background: var(--sl-bg);
+  color: var(--sl-ink);
+  font: 15px/1.6 var(--sl-body);
+  border-radius: 20px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .sl {
+    --sl-bg: #0a0d1f; --sl-surface: #13183a; --sl-sunk: #0e1230; --sl-ink: #eceefa; --sl-muted: #9aa2cc; --sl-line: #262d55;
+    --sl-accent: #8f7bff; --sl-accent-ink: #0b0a1f; --sl-neon: #35d9f2; --sl-warn: #f2b95a; --sl-warn-soft: #3a2c12; --sl-ok: #4fd39a; --sl-ok-soft: #12352a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] .sl {
+  --sl-bg: #0a0d1f; --sl-surface: #13183a; --sl-sunk: #0e1230; --sl-ink: #eceefa; --sl-muted: #9aa2cc; --sl-line: #262d55;
+  --sl-accent: #8f7bff; --sl-accent-ink: #0b0a1f; --sl-neon: #35d9f2; --sl-warn: #f2b95a; --sl-warn-soft: #3a2c12; --sl-ok: #4fd39a; --sl-ok-soft: #12352a;
+  color-scheme: dark;
+}
+
+.sl *, .sl *::before, .sl *::after { box-sizing: border-box; }
+.sl-wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 40px; }
+.sl h1, .sl h2, .sl h3 { font-family: var(--sl-head); margin: 0; line-height: 1.2; text-wrap: balance; color: var(--sl-ink); }
+.sl-header { display: flex; flex-direction: column; gap: 6px; margin-bottom: 18px; }
+.sl-header h1 { font-size: 30px; }
+.sl-header p { margin: 0; color: var(--sl-muted); max-width: 70ch; }
+
+.sl-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 18px; }
+.sl-chip { font: 600 13.5px/1 var(--sl-body); padding: 8px 13px; border-radius: 999px; border: 1px solid var(--sl-line); background: var(--sl-surface); color: var(--sl-muted); cursor: pointer; }
+.sl-chip[aria-pressed='true'] { background: var(--sl-ink); color: var(--sl-bg); border-color: var(--sl-ink); }
+
+.sl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+.sl-card { background: var(--sl-surface); border: 1px solid var(--sl-line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+.sl-media { position: relative; aspect-ratio: 9 / 16; max-height: 420px; width: 100%; background: #0a0d1f; overflow: hidden; }
+.sl-media video, .sl-media img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sl-media img { object-position: top; }
+.sl-code { position: absolute; top: 10px; left: 10px; font: 700 13px/1 var(--sl-head); padding: 6px 9px; border-radius: 8px; background: rgba(10, 13, 31, .75); color: #fff; letter-spacing: .04em; }
+.sl-demo-tag { position: absolute; top: 10px; right: 10px; font: 600 12px/1 var(--sl-body); padding: 6px 9px; border-radius: 8px; background: rgba(19, 181, 209, .9); color: #04131a; }
+.sl-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.sl-body h3 { font-size: 18px; }
+.sl-body p { margin: 0; color: var(--sl-muted); font-size: 14px; }
+.sl-kv { font-size: 13.5px; }
+.sl-kv b { font-weight: 600; color: var(--sl-ink); }
+.sl-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.sl-tag { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: var(--sl-sunk); color: var(--sl-muted); }
+.sl-tag.zana { background: var(--sl-ok-soft); color: var(--sl-ok); }
+.sl-tag.nozana { background: var(--sl-warn-soft); color: var(--sl-warn); }
+.sl-use { margin-top: auto; font: 600 14px/1 var(--sl-body); padding: 11px 14px; border-radius: 10px; border: 0; background: var(--sl-accent); color: var(--sl-accent-ink); cursor: pointer; }
+.sl button:focus-visible, .sl select:focus-visible, .sl input:focus-visible, .sl textarea:focus-visible { outline: 2px solid var(--sl-neon); outline-offset: 2px; }
+
+.sl-builder { margin-top: 34px; background: var(--sl-surface); border: 1px solid var(--sl-line); border-radius: 16px; padding: 22px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; scroll-margin-top: 16px; }
+@media (max-width: 900px) { .sl-builder { grid-template-columns: minmax(0, 1fr); } }
+.sl-builder h2 { font-size: 22px; grid-column: 1 / -1; }
+.sl-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 520px) { .sl-form { grid-template-columns: minmax(0, 1fr); } }
+.sl-form .wide { grid-column: 1 / -1; }
+.sl label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 13.5px; color: var(--sl-ink); }
+/* :not() matches the app's global input rule specificity so .sl tokens win */
+.sl select, .sl input:not([type='checkbox']):not([type='radio']), .sl textarea:not([data-x]) { font: 15px/1.45 var(--sl-body); color: var(--sl-ink); background: var(--sl-bg); border: 1px solid var(--sl-line); border-radius: 9px; padding: 9px 11px; width: 100%; min-width: 0; box-shadow: none; }
+.sl textarea { resize: vertical; }
+.sl-out { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sl pre { margin: 0; white-space: pre-wrap; word-break: break-word; background: var(--sl-sunk); border: 1px solid var(--sl-line); border-radius: 12px; padding: 16px; font: 14.5px/1.6 var(--sl-body); min-height: 220px; color: var(--sl-ink); }
+.sl-warn { font-size: 13.5px; color: var(--sl-warn); background: var(--sl-warn-soft); border-radius: 10px; padding: 9px 12px; }
+.sl-copy-row { display: flex; align-items: center; gap: 12px; }
+.sl-copy { font: 600 14px/1 var(--sl-body); padding: 11px 16px; border-radius: 10px; border: 0; background: var(--sl-ink); color: var(--sl-bg); cursor: pointer; }
+.sl-copied { font-size: 14px; color: var(--sl-muted); }
+.sl-foot { margin-top: 18px; color: var(--sl-muted); font-size: 13px; }

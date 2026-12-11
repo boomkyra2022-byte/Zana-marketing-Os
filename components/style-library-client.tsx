@@ -1,442 +1,254 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { createClient } from '@/lib/supabase/client';
-import {
-  DEMO_PURPOSES, MAX_DEMO_BYTES, STYLE_DEMO_BUCKET,
-  type StyleCode, type StyleDemo, type VideoStyle,
-} from '@/lib/style-library/types';
+// JANGZANA Style Library — gallery of the jangzana-video-editor clip styles
+// with real demo clips, plus an order builder that writes the request to
+// paste into Claude. Same design as the claude.ai artifact
+// (claude.ai/artifact/H2G1mf5zfRRSjsjLKk9K6S), which this page replaces.
+// Styles: lib/style-library/styles.ts · styles: ./style-library.css (.sl).
 
-type Library = { styles: VideoStyle[]; demos: StyleDemo[]; canWrite: boolean };
-type UploadTarget = { path: string; token: string };
-type PreparedUpload = { id: string; video: UploadTarget; poster: UploadTarget };
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CLIP_STYLES, type ClipStyle } from '@/lib/style-library/styles';
+import './style-library.css';
 
-const filters = [
-  { key: 'demo', label: 'มีคลิปตัวอย่าง' },
-  { key: 'ads', label: 'เหมาะกับแอด' },
-  { key: 'zana', label: 'ใช้กับ ZANA ได้' },
-  { key: 'faceless', label: 'ไม่ต้องออกหน้า' },
-] as const;
+type Filter = 'all' | 'demo' | 'ad' | 'zana' | 'noface';
+const FILTERS: [Filter, string][] = [
+  ['all', 'ทั้งหมด'],
+  ['demo', 'มีคลิปตัวอย่าง'],
+  ['ad', 'เหมาะกับแอด'],
+  ['zana', 'ใช้กับ ZANA ได้'],
+  ['noface', 'ไม่ต้องออกหน้า']
+];
+const PURPOSES = ['แอด', 'ออร์แกนิก', 'สอน / ความรู้'];
+const LENGTHS = ['15 วิ', '30 วิ', '45 วิ', '60 วิ'];
+const VOICES = ['พูดเอง (มีคลิป)', 'เสียง AI ElevenLabs', 'ไม่มีเสียงพูด (เพลง + เอฟเฟกต์)'];
 
-const fieldClass = 'w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm';
-const demoRoute = '/api/style-library/demos';
-
-async function requestJson<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method,
-    cache: 'no-store',
-    ...(body === undefined ? {} : {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error ?? 'เชื่อมต่อไม่สำเร็จ');
-  return result as T;
+function matches(s: ClipStyle, f: Filter) {
+  if (f === 'demo') return !!s.video;
+  if (f === 'ad') return s.ad;
+  if (f === 'zana') return s.zana;
+  if (f === 'noface') return !s.face;
+  return true;
 }
 
-function message(error: unknown) {
-  return error instanceof Error ? error.message : 'เกิดข้อผิดพลาด กรุณาลองใหม่';
-}
-
-async function capturePoster(file: File) {
-  const video = document.createElement('video');
-  const url = URL.createObjectURL(file);
-  video.muted = true;
-  video.playsInline = true;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-
-  try {
-    return await new Promise<{ poster: Blob; duration: number }>((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error('อ่านเฟรมวิดีโอไม่สำเร็จ')), 15000);
-      video.onerror = () => reject(new Error('เบราว์เซอร์เปิดวิดีโอไฟล์นี้ไม่ได้'));
-      video.onloadeddata = () => {
-        if (!Number.isFinite(video.duration) || video.duration <= 0 || !video.videoWidth) {
-          reject(new Error('ไฟล์วิดีโอไม่มีภาพหรือไม่มีความยาว'));
-          return;
-        }
-        video.currentTime = video.duration > 1 ? 1 : video.duration / 2;
-      };
-      video.onseeked = () => {
-        const canvas = document.createElement('canvas');
-        const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight));
-        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-        const context = canvas.getContext('2d');
-        if (!context) {
-          reject(new Error('สร้างภาพปกไม่ได้'));
-          return;
-        }
-        const duration = video.duration;
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((poster) => {
-          if (poster) resolve({ poster, duration });
-          else reject(new Error('สร้างภาพปก JPG ไม่สำเร็จ'));
-        }, 'image/jpeg', 0.88);
-      };
-      video.src = url;
-    });
-  } finally {
-    clearTimeout(timeout);
-    video.removeAttribute('src');
-    video.load();
-    URL.revokeObjectURL(url);
-  }
-}
-
-function UploadForm({ style, onUploaded }: { style: VideoStyle; onUploaded: () => Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [pending, setPending] = useState<{ id: string; duration_s: number }>();
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = new FormData(form);
-    setBusy(true);
-    setNotice('');
-
-    try {
-      let upload = pending;
-      if (!upload) {
-        const input = fields.get('video');
-        if (!(input instanceof File) || !/\.mp4$/i.test(input.name) || input.size === 0 || input.size > MAX_DEMO_BYTES) {
-          throw new Error('เลือกไฟล์ MP4 ขนาดไม่เกิน 50 MB');
-        }
-        const video = input.type === 'video/mp4' ? input : new File([input], input.name, { type: 'video/mp4' });
-        const { poster, duration } = await capturePoster(video);
-        const targets = await requestJson<PreparedUpload>(demoRoute, 'POST', { action: 'prepare' });
-        const bucket = createClient().storage.from(STYLE_DEMO_BUCKET);
-        const results = await Promise.allSettled([
-          bucket.uploadToSignedUrl(targets.video.path, targets.video.token, video, { contentType: 'video/mp4' }),
-          bucket.uploadToSignedUrl(targets.poster.path, targets.poster.token, poster, { contentType: 'image/jpeg' }),
-        ]);
-        const failed = results.find((result) => result.status === 'rejected' || result.value.error);
-        if (failed) {
-          await bucket.remove([targets.video.path, targets.poster.path]).catch(() => undefined);
-          throw failed.status === 'rejected' ? failed.reason : failed.value.error;
-        }
-        upload = { id: targets.id, duration_s: duration };
-        setPending(upload);
-      }
-
-      await requestJson(demoRoute, 'POST', {
-        action: 'complete',
-        ...upload,
-        style_code: style.code,
-        title: fields.get('title'),
-        brand: fields.get('brand'),
-        purpose: fields.get('purpose'),
-        notes: fields.get('notes') || null,
-      });
-
-      setPending(undefined);
-      form.reset();
-      setNotice('เพิ่มคลิปตัวอย่างแล้ว');
-      await onUploaded();
-    } catch (error) {
-      setNotice(message(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <details>
-      <summary className="btn-secondary w-fit cursor-pointer">อัปโหลดคลิปตัวอย่าง</summary>
-      <form className="mt-3 grid gap-3" onSubmit={submit}>
-        {!pending && <label>วิดีโอ MP4 สูงสุด 50 MB<input className={fieldClass} type="file" name="video" accept="video/mp4,.mp4" required /></label>}
-        <label>ชื่อคลิป<input className={fieldClass} name="title" required maxLength={200} /></label>
-        <label>แบรนด์<input className={fieldClass} name="brand" defaultValue="จ้างซาน่า" required maxLength={120} /></label>
-        <label>วัตถุประสงค์<select className={fieldClass} name="purpose">{DEMO_PURPOSES.map((item) => <option key={item}>{item}</option>)}</select></label>
-        <label>หมายเหตุ<textarea className={fieldClass} name="notes" maxLength={2000} /></label>
-        <button type="submit" className="btn-primary w-fit" disabled={busy}>{busy ? 'กำลังบันทึก…' : pending ? 'ลองบันทึกอีกครั้ง' : 'บันทึกเป็น Draft'}</button>
-      </form>
-      {notice && <p className="mt-2 text-sm" role="status">{notice}</p>}
-    </details>
-  );
-}
-
-// Demo clips are vertical (9:16). Each one only plays while it is on screen,
-// so opening the page doesn't download and run all nine clips at once.
-function LoopingDemo({ src, poster, title }: { src: string; poster: string | null; title: string }) {
+// Plays only while on screen (and never for reduced motion), so the page
+// doesn't download and run every clip at once.
+function DemoVideo({ s }: { s: ClipStyle }) {
   const ref = useRef<HTMLVideoElement>(null);
-
   useEffect(() => {
-    const video = ref.current;
-    if (!video || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) void video.play().catch(() => undefined);
-      else video.pause();
-    }, { threshold: 0.4 });
-    observer.observe(video);
-    return () => observer.disconnect();
+    const el = ref.current;
+    if (!el) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) void el.play().catch(() => {});
+        else el.pause();
+      },
+      { threshold: 0.35 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
   }, []);
-
   return (
-    <video ref={ref} className="mx-auto block aspect-[9/16] w-full max-w-[240px] rounded-lg bg-black object-contain"
-      src={src} poster={poster ?? undefined} preload="none" muted loop playsInline controls aria-label={title} />
+    <video
+      ref={ref}
+      src={s.video}
+      poster={s.poster}
+      muted
+      loop
+      playsInline
+      preload="none"
+      controls={false}
+      aria-label={`คลิปตัวอย่าง ${s.name}`}
+    />
   );
 }
 
-type DemoEdit = { title: string; brand: string; purpose: StyleDemo['purpose']; notes: string | null };
-
-function EditDemoForm({ demo, busy, onSave }: { demo: StyleDemo; busy: boolean; onSave: (fields: DemoEdit) => Promise<void> }) {
-  const [form, setForm] = useState<DemoEdit>({ title: demo.title, brand: demo.brand, purpose: demo.purpose, notes: demo.notes });
-  const changed = form.title !== demo.title || form.brand !== demo.brand || form.purpose !== demo.purpose || (form.notes ?? '') !== (demo.notes ?? '');
-
+function Card({ s, onUse }: { s: ClipStyle; onUse: () => void }) {
   return (
-    <details>
-      <summary className="btn-secondary w-fit cursor-pointer">แก้ไขรายละเอียดคลิป</summary>
-      <form className="mt-3 grid gap-3" onSubmit={(event) => {
-        event.preventDefault();
-        void onSave({ ...form, title: form.title.trim(), brand: form.brand.trim(), notes: form.notes?.trim() || null });
-      }}>
-        <label>ชื่อคลิป<input className={fieldClass} value={form.title} required maxLength={200} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
-        <label>แบรนด์<input className={fieldClass} value={form.brand} required maxLength={120} onChange={(event) => setForm({ ...form, brand: event.target.value })} /></label>
-        <label>วัตถุประสงค์<select className={fieldClass} value={form.purpose} onChange={(event) => setForm({ ...form, purpose: event.target.value as DemoEdit['purpose'] })}>
-          {DEMO_PURPOSES.map((item) => <option key={item}>{item}</option>)}
-        </select></label>
-        <label>หมายเหตุ<textarea className={fieldClass} value={form.notes ?? ''} maxLength={2000} onChange={(event) => setForm({ ...form, notes: event.target.value })} /></label>
-        <button type="submit" className="btn-primary w-fit" disabled={busy || !changed || !form.title.trim() || !form.brand.trim()}>บันทึกรายละเอียด</button>
-      </form>
-    </details>
-  );
-}
-
-function StyleCard({ style, demos, canWrite, refresh, choose }: {
-  style: VideoStyle;
-  demos: StyleDemo[];
-  canWrite: boolean;
-  refresh: () => Promise<void>;
-  choose: (code: StyleCode) => void;
-}) {
-  const [selectedId, setSelectedId] = useState('');
-  const [editing, setEditing] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  // Approved clips first, then newest — so a fresh draft never replaces the
-  // approved example as the one the card shows by default.
-  const ordered = [...demos].sort((a, b) => Number(b.status === 'approved') - Number(a.status === 'approved'));
-  const demo = ordered.find(({ id }) => id === selectedId) ?? ordered[0];
-
-  async function act(operation: () => Promise<string>) {
-    setBusy(true);
-    setNotice('');
-    try { setNotice(await operation()); }
-    catch (error) { setNotice(message(error)); }
-    finally { setBusy(false); }
-  }
-
-  return (
-    <article className="card grid content-start gap-3 p-4 text-sm">
-      <h2 className="text-lg font-semibold"><span className="mr-2 text-[var(--accent-terracotta)]">{style.code}</span>{style.name_th}</h2>
-      <p>{style.best_for}</p>
-      <p className="text-gray-500">วัตถุดิบ {style.material_needed}</p>
-      <p className="text-gray-500">
-        {[style.ad_ok ? 'เหมาะกับแอด' : 'ออร์แกนิก', style.zana_ok ? 'ใช้กับ ZANA ได้' : 'งดใช้กับสินค้าเด็ก ZANA', style.needs_face ? 'ต้องออกหน้า' : 'ไม่ต้องออกหน้า'].join(' · ')}
-      </p>
-      {demo ? (
-        <>
-          {demo.video_url ? (
-            <LoopingDemo key={demo.id} src={demo.video_url} poster={demo.poster_url} title={demo.title} />
-          ) : <p className="rounded-lg bg-gray-100 p-4 text-gray-700">เปิดไฟล์วิดีโอนี้ไม่ได้</p>}
-          <label>คลิปตัวอย่าง
-            <select className={fieldClass} value={demo.id} onChange={(event) => setSelectedId(event.target.value)}>
-              {ordered.map((item) => <option key={item.id} value={item.id}>{item.title} · {item.brand} · {item.status}</option>)}
-            </select>
-          </label>
-          <p>{demo.purpose} · {Math.round(demo.duration_s)} วิ{demo.notes && ' · ' + demo.notes}</p>
-          {canWrite && <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => void act(async () => {
-              await requestJson(demoRoute, 'PATCH', { id: demo.id, status: demo.status === 'draft' ? 'approved' : 'draft' });
-              await refresh();
-              return 'อัปเดตสถานะแล้ว';
-            })}>{demo.status === 'draft' ? 'อนุมัติคลิป' : 'เปลี่ยนเป็น Draft'}</button>
-            <button type="button" className="btn-secondary" disabled={busy} onClick={() => {
-              if (!window.confirm('ลบคลิปตัวอย่าง “' + demo.title + '” หรือไม่?')) return;
-              void act(async () => {
-                const result = await requestJson<{ warning?: string }>(demoRoute + '?id=' + demo.id, 'DELETE');
-                await refresh();
-                return result.warning ?? 'ลบคลิปแล้ว';
-              });
-            }}>ลบคลิป</button>
-          </div>}
-          {canWrite && <EditDemoForm key={demo.id + demo.purpose + demo.title} demo={demo} busy={busy} onSave={(fields) => act(async () => {
-            await requestJson(demoRoute, 'PATCH', { id: demo.id, ...fields });
-            await refresh();
-            return 'บันทึกรายละเอียดคลิปแล้ว';
-          })} />}
-        </>
-      ) : <p className="mx-auto grid aspect-[9/16] w-full max-w-[240px] place-items-center rounded-lg border border-dashed border-gray-300 text-center text-gray-500">ยังไม่มีคลิปตัวอย่าง</p>}
-      {canWrite && <UploadForm style={style} onUploaded={refresh} />}
-      <button type="button" className="btn-primary w-fit" onClick={() => choose(style.code)}>ใช้สไตล์นี้สร้างคำสั่ง</button>
-      <details>
-        <summary className="btn-secondary w-fit cursor-pointer">คำสั่งสำเร็จรูป จ้างซาน่า</summary>
-        <textarea aria-label="คำสั่งสำเร็จรูป จ้างซาน่า" className={fieldClass + ' mt-2'} rows={10}
-          value={editing ?? style.order_template} readOnly={!canWrite} maxLength={20000}
-          onChange={(event) => setEditing(event.target.value)} />
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => void act(async () => {
-            await navigator.clipboard.writeText(editing ?? style.order_template);
-            return 'คัดลอกคำสั่งแล้ว';
-          })}>คัดลอกคำสั่ง</button>
-          {canWrite && editing !== null && <button type="button" className="btn-primary" disabled={busy || !editing.trim()} onClick={() => void act(async () => {
-            await requestJson('/api/style-library', 'PATCH', { code: style.code, order_template: editing });
-            await refresh();
-            setEditing(null);
-            return 'บันทึกคำสั่งแล้ว';
-          })}>บันทึกคำสั่งสำเร็จรูป</button>}
+    <article className="sl-card">
+      <div className="sl-media">
+        {s.video ? (
+          <DemoVideo s={s} />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={s.poster} alt={`ภาพตัวอย่าง ${s.name}`} loading="lazy" />
+        )}
+        <span className="sl-code">สไตล์ {s.code}</span>
+        <span className="sl-demo-tag">{s.video ? 'คลิปจริง' : 'ภาพตัวอย่าง'}</span>
+      </div>
+      <div className="sl-body">
+        <h3>{s.name}</h3>
+        <p>{s.bestFor}</p>
+        <div className="sl-kv">
+          <b>ต้องมี: </b>
+          {s.need}
         </div>
-      </details>
-      {notice && <p role="status">{notice}</p>}
+        <div className="sl-tags">
+          {s.zana ? <span className="sl-tag zana">ใช้กับ ZANA ได้</span> : <span className="sl-tag nozana">ไม่ใช้กับสินค้าเด็ก ZANA</span>}
+          {s.ad && <span className="sl-tag">แอด · ADS45</span>}
+          {!s.face && <span className="sl-tag">ไม่ต้องออกหน้า</span>}
+        </div>
+        <button type="button" className="sl-use" onClick={onUse}>
+          ใช้สไตล์นี้
+        </button>
+      </div>
     </article>
   );
 }
 
-const briefFields = [
-  ['duration', 'ความยาว (วินาที)'],
-  ['brand', 'แบรนด์ / ลูกค้า'],
-  ['voice', 'เสียง'],
-  ['materials', 'วัตถุดิบ'],
-  ['offer', 'ข้อความหลัก / ข้อเสนอ'],
-  ['confirmed', 'วันที่ยืนยันราคา'],
-  ['music', 'เพลง'],
-] as const;
+export default function StyleLibraryClient() {
+  const [filter, setFilter] = useState<Filter>('all');
+  const [code, setCode] = useState('I');
+  const [purpose, setPurpose] = useState(PURPOSES[0]);
+  const [len, setLen] = useState('45 วิ');
+  const [brand, setBrand] = useState('');
+  const [voice, setVoice] = useState(VOICES[0]);
+  const [material, setMaterial] = useState('');
+  const [msg, setMsg] = useState('');
+  const [music, setMusic] = useState('');
+  const [copied, setCopied] = useState('');
+  const builderRef = useRef<HTMLElement>(null);
+  const outRef = useRef<HTMLPreElement>(null);
 
-function OrderBuilder({ styles, code, setCode }: {
-  styles: VideoStyle[];
-  code: StyleCode;
-  setCode: (code: StyleCode) => void;
-}) {
-  const [purpose, setPurpose] = useState('ออร์แกนิก');
-  const [brief, setBrief] = useState({ duration: '45', brand: '', voice: '', materials: '', offer: '', confirmed: '', music: '' });
-  const [copyNotice, setCopyNotice] = useState('');
-  const style = styles.find((item) => item.code === code) ?? styles[0];
-  if (!style) return null;
-
-  const offer = brief.offer.trim();
-  const brand = brief.brand.normalize('NFKC');
-  const text = Object.values(brief).join(' ').normalize('NFKC');
-  const hasPrice = /(?:ราคา|฿|บาท|[฿$€£]|THB|USD|(?:โปร|ลดเหลือ|เหลือ|เพียง|แค่)\s*[\d๐-๙]|[\d๐-๙][\d๐-๙,.]*\s*-\s*(?:$|\s))/iu.test(offer);
-  const warnings = [
-    !style.zana_ok && /zana|ซาน่า/iu.test(brand) && !/จ้าง\s*ซาน่า|jang\s*zana/iu.test(brand) && 'สไตล์นี้ไม่เหมาะกับสินค้าเด็ก ZANA',
-    hasPrice && !brief.confirmed && 'มีราคาในข้อเสนอ กรุณาระบุวันที่ยืนยันราคา',
-    /รวย|การันตี|[1๑][0๐][0๐]\s*[%％]|หายป่วย/u.test(text) && 'ตรวจข้อความที่มีคำว่า รวย, การันตี, 100% หรือ หายป่วย ก่อนนำไปใช้',
-  ].filter(Boolean);
+  const style = CLIP_STYLES.find((s) => s.code === code) ?? CLIP_STYLES[0];
 
   const order = [
     'ใช้สกิล jangzana-video-editor ตัดคลิปให้หน่อย',
-    'สไตล์: ' + style.code + ' ' + style.name_th,
-    'ใช้ทำ: ' + purpose,
-    'ความยาว: ' + (brief.duration || '[ระบุ]') + ' วิ',
-    'แบรนด์: ' + (brief.brand.trim() || '[ระบุ]'),
-    'เสียง: ' + (brief.voice.trim() || '[ระบุ]'),
-    'วัตถุดิบ: ' + (brief.materials.trim() || '[ระบุ]'),
-    'ข้อความหลัก / ข้อเสนอ: ' + (offer || '[ระบุ]'),
-    ...(brief.confirmed ? ['วันที่ยืนยันราคา: ' + brief.confirmed] : []),
-    'เพลง: ' + (brief.music.trim() || '[ระบุ]'),
-    ...(purpose === 'แอด' ? ['(ใช้โครง ADS45: เสนอ 3 Angle ให้เลือกก่อน)'] : []),
-    'เริ่มจากส่งแผน + ชุดเตรียมงานให้ดูก่อน ยังไม่ต้องตัด',
+    `สไตล์: ${style.code} · ${style.name}`,
+    `ใช้ทำ: ${purpose}${purpose === 'แอด' ? ' (ใช้โครง ADS45: เสนอ 3 Angle ให้เลือกก่อน)' : ''}`,
+    `แบรนด์/ลูกค้า: ${brand.trim() || '[ระบุ]'}`,
+    `ความยาว: ${len}`,
+    `วัตถุดิบที่มี: ${material.trim() || `[ระบุ — สไตล์นี้ต้องมี: ${style.need}]`}`,
+    `เสียง: ${voice} · เพลง: ${music.trim() || 'ไม่ระบุ'}`,
+    `ข้อความหลัก + ข้อเสนอ: ${msg.trim() || '[ระบุ]'}`,
+    'เริ่มจากส่งแผน + ชุดเตรียมงานให้ดูก่อน ยังไม่ต้องตัด'
   ].join('\n');
 
-  return (
-    <section id="style-order" tabIndex={-1} className="card grid scroll-mt-20 gap-4 p-5 text-sm">
-      <h2 className="text-lg font-semibold">ตัวสร้างคำสั่งตัดต่อ</h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <label>สไตล์<select className={fieldClass} value={style.code} onChange={(event) => { setCode(event.target.value as StyleCode); setCopyNotice(''); }}>
-          {styles.map((item) => <option key={item.code} value={item.code}>{item.code} · {item.name_th}</option>)}
-        </select></label>
-        <label>ใช้ทำ<select className={fieldClass} value={purpose} onChange={(event) => { setPurpose(event.target.value); setCopyNotice(''); }}>
-          {['แอด', 'ออร์แกนิก', 'สอน'].map((item) => <option key={item}>{item}</option>)}
-        </select></label>
-        {briefFields.map(([key, label]) => (
-          <label key={key}>{label}
-            {key === 'offer' || key === 'materials' ? (
-              <textarea className={fieldClass} rows={2} value={brief[key]} onChange={(event) => { setBrief({ ...brief, [key]: event.target.value }); setCopyNotice(''); }} />
-            ) : (
-              <input className={fieldClass} type={key === 'confirmed' ? 'date' : key === 'duration' ? 'number' : 'text'}
-                min={key === 'duration' ? 1 : undefined} value={brief[key]}
-                onChange={(event) => { setBrief({ ...brief, [key]: event.target.value }); setCopyNotice(''); }} />
-            )}
-          </label>
-        ))}
-      </div>
-      {warnings.length > 0 && <ul className="list-disc rounded-lg bg-amber-50 py-2 pl-6 text-amber-900" aria-live="polite">
-        {warnings.map((warning) => <li key={String(warning)}>{warning}</li>)}
-      </ul>}
-      <textarea aria-label="คำสั่งตัดต่อ" className={fieldClass} readOnly rows={12} value={order} />
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn-primary" onClick={async () => {
-          try { await navigator.clipboard.writeText(order); setCopyNotice('คัดลอกคำสั่งแล้ว'); }
-          catch (error) { setCopyNotice(message(error)); }
-        }}>คัดลอกคำสั่ง</button>
-        {copyNotice && <p role="status">{copyNotice}</p>}
-      </div>
-    </section>
-  );
-}
+  const warnings = useMemo(() => {
+    const w: string[] = [];
+    const b = brand.trim();
+    if (!style.zana && /zana|ซาน่า/i.test(b) && !/จ้าง|jangzana/i.test(b)) w.push(`สไตล์ ${style.code} ไม่เหมาะกับสินค้าเด็ก ZANA — ลองสไตล์ A, B, E, G หรือ J`);
+    if (/\d[\d,]*\s*(บาท|฿)/.test(msg) && !/\d{1,2}\s*(ม\.?ค|ก\.?พ|มี\.?ค|เม\.?ย|พ\.?ค|มิ\.?ย|ก\.?ค|ส\.?ค|ก\.?ย|ต\.?ค|พ\.?ย|ธ\.?ค)|\d{1,2}\/\d{1,2}/.test(msg))
+      w.push('มีราคาแต่ยังไม่มีวันที่ยืนยัน — ใส่วันที่ของโปรล่าสุดด้วย');
+    if (/รวย|ขายดีแน่|หายป่วย|การันตี|100%/.test(msg)) w.push('มีคำสัญญาผลลัพธ์ (รวย/การันตี/100%) — สกิลจะไม่ใส่คำเหล่านี้ในคลิป');
+    return w;
+  }, [brand, msg, style]);
 
-export default function StyleLibraryClient() {
-  const [library, setLibrary] = useState<Library>();
-  const [error, setError] = useState('');
-  const [active, setActive] = useState<string[]>([]);
-  const [selectedCode, setSelectedCode] = useState<StyleCode>('A');
+  const use = (c: string) => {
+    setCode(c);
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    builderRef.current?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth' });
+  };
 
-  const refresh = useCallback(async () => {
+  const copy = async () => {
     try {
-      setLibrary(await requestJson<Library>('/api/style-library'));
-      setError('');
-    } catch (reason) { setError(message(reason)); }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const interval = setInterval(() => void refresh(), 50 * 60 * 1000);
-    function refreshOnReturn() {
-      if (document.visibilityState === 'visible') void refresh();
+      await navigator.clipboard.writeText(order);
+      setCopied('คัดลอกคำสั่งแล้ว');
+    } catch {
+      const el = outRef.current;
+      if (el) {
+        const r = document.createRange();
+        r.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(r);
+      }
+      setCopied('เลือกข้อความให้แล้ว กด Ctrl+C');
     }
-    document.addEventListener('visibilitychange', refreshOnReturn);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', refreshOnReturn);
-    };
-  }, [refresh]);
-
-  const visibleStyles = library?.styles.filter((style) =>
-    (!active.includes('demo') || library.demos.some((demo) => demo.style_code === style.code)) &&
-    (!active.includes('ads') || style.ad_ok) &&
-    (!active.includes('zana') || style.zana_ok) &&
-    (!active.includes('faceless') || !style.needs_face)
-  );
+    window.setTimeout(() => setCopied(''), 2000);
+  };
 
   return (
-    <div className="grid gap-5">
-      <h1 className="text-2xl font-bold">Style Library</h1>
-      {error && <div className="card flex items-center gap-3 p-4" role="alert">
-        <p>โหลดคลังไม่สำเร็จ {error}</p>
-        <button type="button" className="btn-secondary" onClick={() => void refresh()}>ลองใหม่</button>
-      </div>}
-      {!library && !error && <p role="status">กำลังโหลดคลังสไตล์…</p>}
-      {library && <>
-        <div className="flex flex-wrap gap-2" aria-label="ตัวกรองสไตล์">
-          {filters.map(({ key, label }) => <button type="button" key={key} aria-pressed={active.includes(key)}
-            className={active.includes(key) ? 'btn-primary' : 'btn-secondary'}
-            onClick={() => setActive((items) => items.includes(key) ? items.filter((item) => item !== key) : [...items, key])}>{label}</button>)}
+    <div className="sl">
+      <div className="sl-wrap">
+        <header className="sl-header">
+          <h1>JANGZANA Style Library</h1>
+          <p>คลังสไตล์คลิปของสกิล jangzana-video-editor · ดูตัวอย่างจริง เลือกสไตล์ แล้วสร้างคำสั่งด้านล่างไปวางใน Claude ได้เลย · คลิปแอดทุกสไตล์ใช้โครงเล่าเรื่อง ADS45 อัตโนมัติ</p>
+        </header>
+
+        <div className="sl-chips" role="group" aria-label="กรองสไตล์">
+          {FILTERS.map(([id, label]) => (
+            <button key={id} type="button" className="sl-chip" aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              {label}
+            </button>
+          ))}
         </div>
-        {visibleStyles?.length === 0 && <p>ไม่พบสไตล์ที่ตรงกับตัวกรอง</p>}
-        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visibleStyles?.map((style) => <StyleCard key={style.code} style={style}
-            demos={library.demos.filter((demo) => demo.style_code === style.code)}
-            canWrite={library.canWrite} refresh={refresh} choose={(code) => {
-              setSelectedCode(code);
-              const builder = document.getElementById('style-order');
-              builder?.focus({ preventScroll: true });
-              builder?.scrollIntoView({ block: 'start' });
-            }} />)}
+
+        <div className="sl-grid">
+          {CLIP_STYLES.filter((s) => matches(s, filter)).map((s) => (
+            <Card key={s.code} s={s} onUse={() => use(s.code)} />
+          ))}
         </div>
-        <OrderBuilder styles={library.styles} code={selectedCode} setCode={setSelectedCode} />
-      </>}
+
+        <section className="sl-builder" ref={builderRef} aria-labelledby="sl-builder-title">
+          <h2 id="sl-builder-title">สร้างคำสั่งตัดต่อ</h2>
+          <div className="sl-form">
+            <label className="wide">
+              สไตล์
+              <select value={code} onChange={(e) => setCode(e.target.value)}>
+                {CLIP_STYLES.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              ใช้ทำอะไร
+              <select value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+                {PURPOSES.map((p) => (
+                  <option key={p}>{p}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              ความยาว
+              <select value={len} onChange={(e) => setLen(e.target.value)}>
+                {LENGTHS.map((l) => (
+                  <option key={l}>{l}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              แบรนด์ / ลูกค้า
+              <input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="เช่น ZANA, จ้างซาน่า, ร้านจักรยาน" />
+            </label>
+            <label>
+              เสียง
+              <select value={voice} onChange={(e) => setVoice(e.target.value)}>
+                {VOICES.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+            <label className="wide">
+              วัตถุดิบที่มี
+              <input value={material} onChange={(e) => setMaterial(e.target.value)} placeholder="เช่น คลิปพูด 1 ตัว, ภาพสินค้า 6 ภาพ, สกรีนช็อต 3 ภาพ" />
+            </label>
+            <label className="wide">
+              ข้อความหลัก + ข้อเสนอ
+              <textarea rows={3} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="เช่น ไม่ต้องพิมพ์บรีฟใหม่ทุกลูกค้า · โปร ... (ใส่วันที่ที่ยืนยันราคา)" />
+            </label>
+            <label className="wide">
+              เพลง
+              <input value={music} onChange={(e) => setMusic(e.target.value)} placeholder="ไฟล์เพลงที่มีสิทธิ์ใช้ / ไม่ใส่เพลง" />
+            </label>
+          </div>
+          <div className="sl-out">
+            <pre ref={outRef}>{order}</pre>
+            {warnings.length > 0 && <div className="sl-warn">{warnings.join(' · ')}</div>}
+            <div className="sl-copy-row">
+              <button type="button" className="sl-copy" onClick={copy}>
+                คัดลอกคำสั่ง
+              </button>
+              <span className="sl-copied" aria-live="polite">
+                {copied}
+              </span>
+            </div>
+          </div>
+        </section>
+        <p className="sl-foot">คลิปตัวอย่างสร้างด้วยสกิลนี้จริง · สไตล์ที่ยังไม่มีคลิปแสดงเป็นภาพตัวอย่าง · ชื่อลูกค้าในสกรีนช็อตเบลอไว้แล้ว</p>
+      </div>
     </div>
   );
 }
