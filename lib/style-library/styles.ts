@@ -32,7 +32,6 @@ export const CLIP_STYLES: ClipStyle[] = [
   { code: 'I', name: 'Neon 3D โมชันกราฟิก', bestFor: 'ขายระบบ บริการ คอร์ส แอป', need: 'สกรีนช็อตระบบ 3–6 ภาพ + บท', zana: false, face: false, ad: true, ...v('I') },
   {
     code: 'J', name: 'สติกเกอร์คนบนพื้นพาสเทล', bestFor: 'เล่าปัญหาลูกค้า ข้อคิดสอนขาย ปิดด้วยคำถาม A/B ชวนคอมเมนต์',
-    need: 'คลิปพูด 1 ตัว (ตัดคนเป็นสติกเกอร์สี) หรือภาพคน AI 4–8 ภาพ + บท', zana: true, face: true, ad: true,
-    poster: '/style-library/J.jpg'
+    need: 'คลิปพูด 1 ตัว (ตัดคนเป็นสติกเกอร์สี) หรือภาพคน AI 4–8 ภาพ + บท', zana: true, face: true, ad: true, ...v('J')
   }
 ];
