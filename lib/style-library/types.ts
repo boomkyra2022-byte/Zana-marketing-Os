@@ -1,4 +1,4 @@
-export const STYLE_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'] as const;
+export const STYLE_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'] as const;
 export const DEMO_PURPOSES = ['แอด', 'ออร์แกนิก'] as const;
 export const DEMO_STATUSES = ['draft', 'approved'] as const;
 export const STYLE_DEMO_BUCKET = 'style-demos';
