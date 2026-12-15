@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import type { StoryboardScene } from '@/types/database';
+import { CONTENT_LEVELS, SCORE_DIMENSIONS, dimensionMax, isContentLevel, type ContentLevel } from '@/prompts/creative-score';
 
 interface Props {
   products: { id: string; product_name: string; brand: string }[];
@@ -36,6 +37,20 @@ const TIMELINE_STYLES: Record<string, string> = {
   IMPROVE: 'bg-orange-50 text-orange-700 border-orange-200'
 };
 
+const LEVEL_STYLES: Record<ContentLevel, string> = {
+  1: 'bg-blue-50 text-blue-700 border-blue-200',
+  2: 'bg-amber-50 text-amber-700 border-amber-200',
+  3: 'bg-red-50 text-red-700 border-red-200'
+};
+
+const PRESENT_STYLES: Record<string, { icon: string; cls: string; label: string }> = {
+  YES: { icon: '✅', cls: 'text-green-700', label: 'มี' },
+  PARTIAL: { icon: '◐', cls: 'text-orange-600', label: 'มีบางส่วน' },
+  NO: { icon: '✕', cls: 'text-red-600', label: 'ไม่มี' }
+};
+
+const LEVEL_KEYS = [1, 2, 3] as ContentLevel[];
+
 const COMPARISON_STYLES: Record<string, string> = {
   Followed: 'bg-green-50 text-green-700 border-green-200',
   Changed: 'bg-orange-50 text-orange-700 border-orange-200',
@@ -56,6 +71,7 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
   const [productId, setProductId] = useState(products[0]?.id ?? '');
   const [personaId, setPersonaId] = useState('');
   const [objective, setObjective] = useState('');
+  const [contentLevel, setContentLevel] = useState<'auto' | '1' | '2' | '3'>('auto');
   const [platform, setPlatform] = useState('TikTok');
   const [ideaId, setIdeaId] = useState('');
   const [scriptId, setScriptId] = useState('');
@@ -100,6 +116,7 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
           product_id: productId,
           persona_id: personaId || null,
           objective: objective || undefined,
+          content_level: contentLevel === 'auto' ? 'auto' : Number(contentLevel),
           platform: platform || undefined,
           idea_id: ideaId || null,
           script_id: scriptId || null,
@@ -197,7 +214,20 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
   }
 
   const fileId = driveUrl ? extractDriveFileIdClient(driveUrl) : null;
-  const dimensionEntries: [string, any][] = analysis?.score_breakdown ? Object.entries(analysis.score_breakdown) : [];
+  const resultLevel: ContentLevel | null = isContentLevel(analysis?.metadata?.content_level) ? analysis.metadata.content_level : null;
+  const resultLevelDef = resultLevel ? CONTENT_LEVELS[resultLevel] : null;
+  const resultMax = dimensionMax(resultLevel);
+  const levelStructure: any[] = Array.isArray(analysis?.metadata?.level_structure) ? analysis.metadata.level_structure : [];
+  const levelFit = analysis?.metadata?.level_fit ?? null;
+  const dimensionEntries: { key: string; label: string; max: number; d: any }[] = analysis?.score_breakdown
+    ? SCORE_DIMENSIONS.filter((dim) => analysis.score_breakdown[dim.key]).map((dim) => ({
+        key: dim.key,
+        label: resultLevelDef?.dimensions.find((x) => x.key === dim.key)?.label_th ?? dim.label,
+        max: resultMax[dim.key],
+        d: analysis.score_breakdown[dim.key]
+      }))
+    : [];
+  const pickedLevel = contentLevel === 'auto' ? null : CONTENT_LEVELS[Number(contentLevel) as ContentLevel];
 
   return (
     <div className="space-y-6">
@@ -207,6 +237,39 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
           <label className="field-label">Google Drive Link (แชร์แบบ &quot;Anyone with the link&quot;) *</label>
           <input value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="https://drive.google.com/file/d/..." />
         </div>
+        <div>
+          <label className="field-label">ระดับคลิป (Content Level) — ใช้เกณฑ์ให้คะแนนตาม Level</label>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            {(['auto', '1', '2', '3'] as const).map((v) => {
+              const def = v === 'auto' ? null : CONTENT_LEVELS[Number(v) as ContentLevel];
+              const active = contentLevel === v;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setContentLevel(v)}
+                  aria-pressed={active}
+                  className={`text-left rounded-lg border px-3 py-2 text-sm transition ${
+                    active ? (def ? LEVEL_STYLES[def.level] + ' ring-2 ring-offset-1 ring-current' : 'bg-gray-900 text-white border-gray-900') : 'border-border hover:bg-surface'
+                  }`}
+                >
+                  <div className="font-semibold">{def ? `Level ${def.level} ${def.name}` : 'ให้ AI ดูเอง'}</div>
+                  <div className={`text-xs ${active && !def ? 'text-gray-300' : 'text-gray-500'}`}>{def ? def.name_th : 'AI ตัดสินว่าคลิปเป็น Level ไหน'}</div>
+                </button>
+              );
+            })}
+          </div>
+          {pickedLevel ? (
+            <div className="mt-2 text-xs text-gray-600 space-y-0.5">
+              <div>🎯 {pickedLevel.goal_th}</div>
+              <div>โครงที่ตรวจ: {pickedLevel.structure.map((x) => x.label).join(' → ')}</div>
+              <div>CTA ที่ควรเป็น: {pickedLevel.cta_th}</div>
+            </div>
+          ) : (
+            <div className="mt-2 text-xs text-gray-500">ถ้าทีมวางคลิปไว้เป็น Level ไหน ให้เลือก Level นั้น — คะแนนจะวัดว่าคลิปทำหน้าที่ของ Level นั้นได้ดีแค่ไหน</div>
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="field-label">สินค้า *</label>
@@ -303,7 +366,20 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
             <div className="flex items-center gap-4">
               <div className="text-4xl font-bold">{analysis.score_total}<span className="text-lg text-gray-400">/100</span></div>
               <span className={`px-3 py-1 rounded-full border text-sm font-semibold ${VERDICT_STYLES[analysis.verdict] ?? ''}`}>{analysis.verdict}</span>
+              {resultLevelDef && (
+                <span className={`px-3 py-1 rounded-full border text-sm font-semibold ${LEVEL_STYLES[resultLevelDef.level]}`}>
+                  Level {resultLevelDef.level} {resultLevelDef.name} — {resultLevelDef.name_th}
+                  {analysis.metadata?.content_level_source === 'ai' ? ' (AI เลือก)' : ''}
+                </span>
+              )}
             </div>
+            {levelFit && levelFit.matches === false && (
+              <div className="mt-3 text-sm rounded-lg border border-orange-200 bg-orange-50 text-orange-800 px-3 py-2">
+                ⚠ เนื้อคลิปจริงทำหน้าที่แบบ Level {levelFit.detected_level} ไม่ใช่ Level {resultLevel}
+                {levelFit.note ? ` — ${levelFit.note}` : ''}
+              </div>
+            )}
+            {levelFit && levelFit.matches !== false && levelFit.note && <div className="mt-3 text-sm text-gray-600">✓ {levelFit.note}</div>}
             {analysis.risk_flags?.length > 0 && (
               <div className="mt-3 text-sm text-red-600">
                 ⚠ Risk flags: {analysis.risk_flags.join(', ')}
@@ -311,12 +387,40 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
             )}
           </div>
 
+          {resultLevelDef && levelStructure.length > 0 && (
+            <div className="card p-4">
+              <h3 className="font-semibold mb-3">โครงสร้างคลิป Level {resultLevelDef.level} — มีครบไหม</h3>
+              <ol className="space-y-2 text-sm">
+                {resultLevelDef.structure.map((step, i) => {
+                  const found = levelStructure.find((x: any) => x.step === step.key);
+                  const st = PRESENT_STYLES[found?.present ?? 'NO'] ?? PRESENT_STYLES.NO;
+                  return (
+                    <li key={step.key} className="flex items-start gap-3">
+                      <span className={`w-6 shrink-0 text-center font-semibold ${st.cls}`} title={st.label}>{st.icon}</span>
+                      <div className="min-w-0">
+                        <div className="font-medium">
+                          {i + 1}. {step.label_th}
+                          {found?.time ? <span className="ml-2 text-xs text-gray-500">@ {found.time}</span> : null}
+                          <span className={`ml-2 text-xs ${st.cls}`}>{found ? st.label : 'ไม่พบ'}</span>
+                        </div>
+                        {found?.note && <div className="text-gray-600">{found.note}</div>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
-            {dimensionEntries.map(([key, d]: [string, any]) => (
+            {dimensionEntries.map(({ key, label, max, d }) => (
               <div key={key} className="card p-4 text-sm">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="font-semibold capitalize">{key.replace(/_/g, ' ')}</span>
-                  <span className="text-accentGreen font-semibold">{d.score}</span>
+                  <span className="font-semibold">{label}</span>
+                  <span className="text-accentGreen font-semibold">
+                    {d.score}
+                    <span className="text-gray-400 font-normal">/{max}</span>
+                  </span>
                 </div>
                 {d.what_works && <div className="text-gray-600 mb-1">✅ {d.what_works}</div>}
                 {d.what_hurts && <div className="text-red-500 mb-1">⚠ {d.what_hurts}</div>}

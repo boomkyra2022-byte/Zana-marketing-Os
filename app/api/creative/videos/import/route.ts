@@ -9,7 +9,7 @@ import { callOpenAIVisionJSON, transcribeAudio, AIProviderError } from '@/lib/ai
 import { extractDriveFileId, downloadDriveFile, DriveImportError } from '@/lib/media/drive';
 import { probeMetadata, extractAudio, buildFrameSamplePlan, extractFrames, cleanupFiles, MediaProcessingError } from '@/lib/media/ffmpeg';
 import { buildVideoAnalyzerPrompt, PROMPT_VERSION_VIDEO_ANALYZER } from '@/prompts/video-analyzer';
-import { SCORE_DIMENSIONS } from '@/prompts/creative-score';
+import { SCORE_DIMENSIONS, normalizeScores, type ContentLevel } from '@/prompts/creative-score';
 
 // Real ffmpeg + transcription + vision pipeline in one request, streamed back
 // as newline-delimited JSON progress events (DOWNLOADING/EXTRACTING/...).
@@ -26,6 +26,8 @@ const requestSchema = z.object({
   product_id: z.string().uuid(),
   persona_id: z.string().uuid().nullable().optional(),
   objective: z.string().optional(),
+  // Content Video Framework level the clip was made for; 'auto' = let the AI decide
+  content_level: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal('auto')]).optional(),
   platform: z.string().optional(),
   idea_id: z.string().uuid().nullable().optional(),
   script_id: z.string().uuid().nullable().optional(),
@@ -41,7 +43,10 @@ const scoreBreakdownEntrySchema = z.object({
   recommendation: z.string().nullable()
 });
 
+const levelSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+
 const analysisSchema = z.object({
+  content_level: z.coerce.number().pipe(levelSchema).optional(),
   score_total: z.number().min(0).max(100),
   verdict: z.enum(['REJECT', 'REVISE', 'READY TO TEST', 'PRIORITY TEST']),
   score_breakdown: z.record(z.enum(dimensionKeys), scoreBreakdownEntrySchema),
@@ -66,7 +71,27 @@ const analysisSchema = z.object({
       })
     )
     .nullable(),
-  risk_flags: z.array(z.string())
+  risk_flags: z.array(z.string()),
+  level_structure: z
+    .array(
+      z.object({
+        step: z.string(),
+        present: z.enum(['YES', 'PARTIAL', 'NO']),
+        time: z.string().nullable().optional(),
+        note: z.string().nullable().optional()
+      })
+    )
+    .optional()
+    .default([]),
+  level_fit: z
+    .object({
+      detected_level: z.coerce.number().pipe(levelSchema),
+      matches: z.boolean(),
+      note: z.string().nullable().optional()
+    })
+    .nullable()
+    .optional()
+    .default(null)
 });
 
 export async function POST(request: Request) {
@@ -158,6 +183,7 @@ export async function POST(request: Request) {
         const { text: transcript } = await transcribeAudio({ fileBuffer: audioBuffer, filename: 'audio.mp3' });
 
         // ---- ANALYZING (build context + prompt) ----
+        const plannedLevel: ContentLevel | null = input.content_level && input.content_level !== 'auto' ? input.content_level : null;
         await setStatus(video.id, 'ANALYZING');
         const ctx = await getRelevantCreativeContext(supabase, { productId: input.product_id, personaId: input.persona_id });
         if (!ctx.product) throw new Error('Product not found');
@@ -194,7 +220,8 @@ export async function POST(request: Request) {
           originalIdea,
           originalScript,
           originalStoryboard,
-          knowledgeText: ctx.knowledgeText
+          knowledgeText: ctx.knowledgeText,
+          contentLevel: plannedLevel
         });
 
         // ---- SCORING ----
@@ -213,16 +240,35 @@ export async function POST(request: Request) {
           throw new AIProviderError(err.message || 'AI response was not valid JSON', 502);
         }
 
+        // The planned level wins over whatever the AI echoed back. Scores are
+        // clamped to that level's weights and the total/verdict recomputed here.
+        const contentLevel = (plannedLevel ?? analysis.content_level ?? analysis.level_fit?.detected_level ?? null) as ContentLevel | null;
+        if (!contentLevel) throw new AIProviderError('AI ไม่ได้ระบุว่าคลิปนี้เป็น Level ไหน — ลองเลือก Level เองแล้ววิเคราะห์ใหม่', 502);
+        const normalized = normalizeScores(analysis.score_breakdown, contentLevel);
+        const levelFit = analysis.level_fit
+          ? { ...analysis.level_fit, matches: analysis.level_fit.detected_level === contentLevel }
+          : null;
+
         const { data: analysisRow, error: analysisInsertError } = await supabase
           .from('video_analysis')
           .insert({
             video_id: video.id,
             transcript,
-            metadata: { duration_sec: metadata.durationSec, width: metadata.width, height: metadata.height, codec: metadata.codec },
+            metadata: {
+              duration_sec: metadata.durationSec,
+              width: metadata.width,
+              height: metadata.height,
+              codec: metadata.codec,
+              content_level: contentLevel,
+              content_level_source: plannedLevel ? 'team' : 'ai',
+              level_structure: analysis.level_structure,
+              level_fit: levelFit,
+              ai_score_total: analysis.score_total
+            },
             frames: frames.map((f) => ({ timestamp_sec: f.timestampSec })),
-            score_total: analysis.score_total,
-            score_breakdown: analysis.score_breakdown,
-            verdict: analysis.verdict,
+            score_total: normalized.total,
+            score_breakdown: normalized.breakdown,
+            verdict: normalized.verdict,
             timeline_findings: analysis.timeline_findings,
             storyboard_comparison: analysis.storyboard_comparison,
             risk_flags: analysis.risk_flags,
@@ -242,7 +288,7 @@ export async function POST(request: Request) {
           action: 'ai_analyze_video',
           entity_type: 'video',
           entity_id: video.id,
-          new_value: { provider: 'openai', model, prompt_version: PROMPT_VERSION_VIDEO_ANALYZER, score_total: analysis.score_total, verdict: analysis.verdict },
+          new_value: { provider: 'openai', model, prompt_version: PROMPT_VERSION_VIDEO_ANALYZER, score_total: normalized.total, verdict: normalized.verdict, content_level: contentLevel },
           reason: `Analyzed video for product ${ctx.product.product_name}`
         });
 
