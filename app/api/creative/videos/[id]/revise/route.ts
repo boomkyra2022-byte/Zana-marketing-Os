@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { callOpenAIJSON, AIProviderError } from '@/lib/ai/openai';
 import { buildV2RewritePrompt, PROMPT_VERSION_V2_REWRITE } from '@/prompts/v2-rewrite';
+import { isContentLevel } from '@/prompts/creative-score';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -83,7 +84,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
     storyboardComparison: analysis.storyboard_comparison ?? null,
     riskFlags: analysis.risk_flags ?? [],
     originalHook: originalScript?.hook ?? null,
-    originalCta: originalScript?.cta ?? null
+    originalCta: originalScript?.cta ?? null,
+    contentLevel: isContentLevel(analysis.metadata?.content_level) ? analysis.metadata.content_level : null
   });
 
   let aiText: string;

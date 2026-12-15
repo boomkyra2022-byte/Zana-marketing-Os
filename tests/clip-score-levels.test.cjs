@@ -1,0 +1,101 @@
+// Run: node --test tests/clip-score-levels.test.cjs
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+
+function load(rel, requireMap = {}) {
+  const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  const mod = { exports: {} };
+  const req = (name) => requireMap[name] ?? require(name);
+  new Function('module', 'exports', 'require', ts.transpileModule(src, { compilerOptions: { module: 'commonjs', target: 'es2020' } }).outputText)(mod, mod.exports, req);
+  return mod.exports;
+}
+
+const score = load('prompts/creative-score.ts');
+const analyzer = load('prompts/video-analyzer.ts', { './creative-score': score });
+const rewrite = load('prompts/v2-rewrite.ts', { './creative-score': score });
+const { CONTENT_LEVELS, SCORE_DIMENSIONS, dimensionMax, normalizeScores, verdictForScore, creativeScoreRubricText, isContentLevel } = score;
+
+test('every level weights the same 7 dimensions and adds up to 100', () => {
+  const keys = SCORE_DIMENSIONS.map((d) => d.key).sort();
+  for (const l of [1, 2, 3]) {
+    const dims = CONTENT_LEVELS[l].dimensions;
+    assert.deepEqual(dims.map((d) => d.key).sort(), keys, `level ${l} keys`);
+    assert.equal(dims.reduce((a, d) => a + d.weight, 0), 100, `level ${l} total`);
+  }
+  assert.equal(SCORE_DIMENSIONS.reduce((a, d) => a + d.weight, 0), 100);
+});
+
+test('structure follows the Content Video Framework', () => {
+  assert.deepEqual(CONTENT_LEVELS[1].structure.map((s) => s.key), ['hook', 'situation', 'emotion', 'soft_solution', 'loop_curiosity']);
+  assert.deepEqual(CONTENT_LEVELS[2].structure.map((s) => s.key), ['hook', 'pain', 'demonstration', 'proof', 'before_after']);
+  assert.deepEqual(CONTENT_LEVELS[3].structure.map((s) => s.key), ['hook', 'offer', 'urgency', 'proof', 'risk_reversal', 'hard_cta']);
+});
+
+test('levels shift weight to what that level must do', () => {
+  assert.ok(dimensionMax(1).hook > dimensionMax(3).hook);
+  assert.ok(dimensionMax(1).offer_cta < dimensionMax(3).offer_cta);
+  assert.ok(dimensionMax(2).proof_trust > dimensionMax(1).proof_trust);
+  assert.deepEqual(dimensionMax(null), Object.fromEntries(SCORE_DIMENSIONS.map((d) => [d.key, d.weight])));
+});
+
+test('normalizeScores clamps to the level max and recomputes total + verdict', () => {
+  const e = (s) => ({ score: s, what_works: null, what_hurts: null, recommendation: null });
+  const r = normalizeScores(
+    { hook: e(40), retention_pacing: e(18), message_clarity: e(12), product_benefit_integration: e(8), proof_trust: e(-3), offer_cta: e(9.44), native_execution: e(14) },
+    1
+  );
+  assert.equal(r.breakdown.hook.score, 25);
+  assert.equal(r.breakdown.proof_trust.score, 0);
+  assert.equal(r.breakdown.offer_cta.score, 9.4);
+  assert.equal(r.total, 86.4);
+  assert.equal(r.verdict, 'PRIORITY TEST');
+  // same raw offer score is fine in level 3 (max 30)
+  assert.equal(normalizeScores({ offer_cta: e(28) }, 3).breakdown.offer_cta.score, 28);
+  assert.equal(normalizeScores({ offer_cta: e(28) }, 1).breakdown.offer_cta.score, 10);
+});
+
+test('verdict thresholds have no gaps', () => {
+  assert.equal(verdictForScore(59.9), 'REJECT');
+  assert.equal(verdictForScore(60), 'REVISE');
+  assert.equal(verdictForScore(74.9), 'REVISE');
+  assert.equal(verdictForScore(75), 'READY TO TEST');
+  assert.equal(verdictForScore(84.9), 'READY TO TEST');
+  assert.equal(verdictForScore(85), 'PRIORITY TEST');
+});
+
+test('isContentLevel', () => {
+  assert.ok(isContentLevel(2));
+  assert.ok(!isContentLevel('2'));
+  assert.ok(!isContentLevel(4));
+  assert.ok(!isContentLevel(null));
+});
+
+const baseCtx = {
+  product: null, persona: null, objective: null, platform: 'TikTok', transcript: 'x', frameTimestamps: [0, 1], durationSec: 10,
+  originalIdea: null, originalScript: null, originalStoryboard: null, knowledgeText: ''
+};
+
+test('analyzer prompt with a planned level uses only that rubric', () => {
+  const { system } = analyzer.buildVideoAnalyzerPrompt({ ...baseCtx, contentLevel: 3 });
+  assert.match(system, /planned this clip as LEVEL 3/);
+  assert.match(system, /LEVEL 3 — Conversion/);
+  assert.doesNotMatch(system, /LEVEL 1 — Awareness/);
+  assert.match(system, /"offer_cta": \{"score": number \(0-30\)/);
+  assert.match(system, /"risk_reversal"/);
+});
+
+test('analyzer prompt in auto mode lists all three levels', () => {
+  const { system } = analyzer.buildVideoAnalyzerPrompt({ ...baseCtx, contentLevel: null });
+  assert.match(system, /FIRST decide the level/);
+  for (const n of ['LEVEL 1 — Awareness', 'LEVEL 2 — Consideration', 'LEVEL 3 — Conversion']) assert.ok(system.includes(n), n);
+  assert.match(creativeScoreRubricText(null), /did not say which level/);
+});
+
+test('V2 rewrite keeps the clip on its level', () => {
+  const ctx = { product: null, persona: null, transcript: '', scoreTotal: 70, verdict: 'REVISE', scoreBreakdown: {}, timelineFindings: [], storyboardComparison: null, riskFlags: [], originalHook: null, originalCta: null };
+  assert.match(rewrite.buildV2RewritePrompt({ ...ctx, contentLevel: 1 }).system, /LEVEL 1 Awareness[\s\S]*no hard sell in Level 1/);
+  assert.doesNotMatch(rewrite.buildV2RewritePrompt(ctx).system, /LEVEL \d/);
+});

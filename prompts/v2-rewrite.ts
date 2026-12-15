@@ -1,4 +1,6 @@
-export const PROMPT_VERSION_V2_REWRITE = 'v2-rewrite-v2';
+import { CONTENT_LEVELS, type ContentLevel } from './creative-score';
+
+export const PROMPT_VERSION_V2_REWRITE = 'v2-rewrite-v3-levels';
 
 export interface V2RewriteContext {
   product: { product_name: string; brand: string; usp: string | null; allowed_claims: string | null; banned_claims: string | null } | null;
@@ -12,11 +14,22 @@ export interface V2RewriteContext {
   riskFlags: string[];
   originalHook: string | null;
   originalCta: string | null;
+  /** Content Level the clip was scored against (null = analyzed before levels existed). */
+  contentLevel?: ContentLevel | null;
+}
+
+function levelBrief(level: ContentLevel | null) {
+  if (!level) return '';
+  const def = CONTENT_LEVELS[level];
+  return `This clip is a LEVEL ${level} ${def.name} clip (${def.name_th}) — goal: ${def.goal}
+The V2 script MUST keep doing the job of Level ${level} and follow its structure: ${def.structure.map((s) => s.label).join(' → ')}.
+CTA style for this level: ${def.cta_th}. Do not turn it into a different level (e.g. no hard sell in Level 1, no missing urgency/hard CTA in Level 3).`;
 }
 
 export function buildV2RewritePrompt(ctx: V2RewriteContext) {
   const system = `You are a senior direct-response scriptwriter/editor for Thai social-commerce short-form video ads.
 You are given the Creative Score analysis of an already-edited video (score ${ctx.scoreTotal}/100, verdict ${ctx.verdict}). Produce a concrete V2 revision plan.
+${levelBrief(ctx.contentLevel ?? null)}
 
 Return JSON:
 {

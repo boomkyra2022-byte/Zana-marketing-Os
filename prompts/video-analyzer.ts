@@ -1,6 +1,6 @@
-import { CREATIVE_SCORE_RUBRIC_TEXT, SCORE_DIMENSIONS } from './creative-score';
+import { CONTENT_LEVELS, creativeScoreRubricText, dimensionMax, SCORE_DIMENSIONS, type ContentLevel } from './creative-score';
 
-export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v2';
+export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v3-levels';
 
 export interface VideoAnalyzerContext {
   product: { product_name: string; brand: string; usp: string | null; allowed_claims: string | null; banned_claims: string | null } | null;
@@ -14,24 +14,38 @@ export interface VideoAnalyzerContext {
   originalScript: { full_script: string | null; hook: string | null; cta: string | null } | null;
   originalStoryboard: { scenes: any[] } | null;
   knowledgeText: string;
+  /** Content Level the team planned (1-3); null = let the AI decide. */
+  contentLevel: ContentLevel | null;
 }
 
 export function buildVideoAnalyzerPrompt(ctx: VideoAnalyzerContext) {
+  const level = ctx.contentLevel;
+  const max = dimensionMax(level);
+  const maxText = (key: keyof typeof max) =>
+    level ? String(max[key]) : `max weight of this dimension for the level you chose`;
+  const structureSpec = level
+    ? `one entry for EACH of these steps, in order: ${CONTENT_LEVELS[level].structure.map((s) => `"${s.key}"`).join(', ')}`
+    : `one entry for EACH step of the level you chose, in order (level 1: ${CONTENT_LEVELS[1].structure.map((s) => `"${s.key}"`).join(', ')}; level 2: ${CONTENT_LEVELS[2].structure.map((s) => `"${s.key}"`).join(', ')}; level 3: ${CONTENT_LEVELS[3].structure.map((s) => `"${s.key}"`).join(', ')})`;
   const system = `You are a senior performance-creative reviewer for Thai social-commerce short-form video ads (TikTok / Facebook Reels / Instagram Reels).
 You are given a spoken transcript AND ${ctx.frameTimestamps.length} sampled frame images (in chronological order, timestamps in seconds provided below) from a real edited video (duration ~${ctx.durationSec.toFixed(1)}s). Analyze it as if you watched the whole video.
 
-${CREATIVE_SCORE_RUBRIC_TEXT}
+${creativeScoreRubricText(level)}
 
 Relevant Knowledge Base (brand rules / content rules / winning patterns / learnings — ground your findings in these where relevant):
 ${ctx.knowledgeText}
 
 Return ONE JSON object:
 {
+  "content_level": ${level ? `${level} (the planned level — always return exactly this)` : '1|2|3 (the level you decided this clip is)'},
   "score_total": number (0-100, sum of the 7 weighted dimensions),
   "verdict": "REJECT"|"REVISE"|"READY TO TEST"|"PRIORITY TEST",
   "score_breakdown": {
-${SCORE_DIMENSIONS.map((d) => `    "${d.key}": {"score": number (0-${d.weight}), "what_works": string|null, "what_hurts": string|null, "recommendation": string|null}`).join(',\n')}
+${SCORE_DIMENSIONS.map((d) => `    "${d.key}": {"score": number (0-${maxText(d.key)}), "what_works": string|null, "what_hurts": string|null, "recommendation": string|null}`).join(',\n')}
   },
+  "level_structure": [
+    {"step": string (step key), "present": "YES"|"PARTIAL"|"NO", "time": "MM:SS"|null (where it happens), "note": string|null (Thai, short)}
+  ] (${structureSpec}),
+  "level_fit": {"detected_level": 1|2|3 (what the clip ACTUALLY does, judged from its content), "matches": boolean (detected_level equals content_level), "note": string (Thai, one sentence — if it does not match, say what to change so it does the job of content_level)},
   "timeline_findings": [
     {"start_time": "MM:SS", "end_time": "MM:SS", "status": "KEEP"|"FIX"|"IMPROVE", "finding": string, "recommendation": string}
   ],
@@ -42,6 +56,8 @@ ${SCORE_DIMENSIONS.map((d) => `    "${d.key}": {"score": number (0-${d.weight}),
 }
 
 Rules:
+- Write every what_works / what_hurts / recommendation / finding / note in Thai.
+- Judge each dimension by what it means for the clip's level (see the rubric) — e.g. a Level 1 clip without a price is CORRECT, a Level 3 clip without urgency or a hard CTA is NOT.
 - timeline_findings must cover the whole video in short segments, not just problems — mark good segments KEEP.
 - Ground allowed/banned claims checks in the product info below; flag any banned claim usage in risk_flags.
 - Creative Score is a pre-flight filter, not a performance guarantee — say so implicitly by grounding recommendations in concrete evidence from the transcript/frames, not guesses.`;
