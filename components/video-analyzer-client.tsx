@@ -49,7 +49,12 @@ const PRESENT_STYLES: Record<string, { icon: string; cls: string; label: string 
   NO: { icon: '✕', cls: 'text-red-600', label: 'ไม่มี' }
 };
 
-const LEVEL_KEYS = [1, 2, 3] as ContentLevel[];
+const READING_STYLES: Record<string, { cls: string; label: string }> = {
+  MATCH: { cls: 'bg-green-50 text-green-700 border-green-200', label: 'ตรงกับข้อมูลสินค้า' },
+  MISMATCH: { cls: 'bg-red-50 text-red-700 border-red-200', label: 'ไม่ตรง' },
+  NOT_IN_PRODUCT_INFO: { cls: 'bg-gray-50 text-gray-600 border-gray-200', label: 'ไม่มีในข้อมูลสินค้า' },
+  CANNOT_TELL: { cls: 'bg-orange-50 text-orange-700 border-orange-200', label: 'อ่านไม่ชัด / บอกไม่ได้' }
+};
 
 const COMPARISON_STYLES: Record<string, string> = {
   Followed: 'bg-green-50 text-green-700 border-green-200',
@@ -219,6 +224,7 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
   const resultMax = dimensionMax(resultLevel);
   const levelStructure: any[] = Array.isArray(analysis?.metadata?.level_structure) ? analysis.metadata.level_structure : [];
   const levelFit = analysis?.metadata?.level_fit ?? null;
+  const readings: any[] = Array.isArray(analysis?.metadata?.on_screen_readings) ? analysis.metadata.on_screen_readings : [];
   const dimensionEntries: { key: string; label: string; max: number; d: any }[] = analysis?.score_breakdown
     ? SCORE_DIMENSIONS.filter((dim) => analysis.score_breakdown[dim.key]).map((dim) => ({
         key: dim.key,
@@ -428,6 +434,41 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
               </div>
             ))}
           </div>
+
+          {readings.length > 0 && (
+            <div className="card p-4 overflow-x-auto">
+              <h3 className="font-semibold mb-1">ค่าที่ AI อ่านได้จากคลิป</h3>
+              <p className="text-xs text-gray-500 mb-3">ชื่อรุ่น ไซซ์ น้ำหนัก ราคา ที่ AI อ่านจากภาพ/เสียง — ค่าที่อ่านไม่ชัดจะไม่ถูกหักคะแนน ถ้า &quot;ไม่ตรง&quot; ให้เช็กกับข้อมูลสินค้าในระบบ</p>
+              <table className="w-full text-sm">
+                <thead className="bg-surface text-left text-gray-500">
+                  <tr>
+                    <th className="px-2 py-2">เวลา</th>
+                    <th className="px-2 py-2">อะไร</th>
+                    <th className="px-2 py-2">AI อ่านได้ว่า</th>
+                    <th className="px-2 py-2">ความชัด</th>
+                    <th className="px-2 py-2">เทียบข้อมูลสินค้า</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {readings.map((r: any, i: number) => {
+                    const st = READING_STYLES[r.vs_product_info] ?? READING_STYLES.CANNOT_TELL;
+                    return (
+                      <tr key={i} className="border-t border-border align-top">
+                        <td className="px-2 py-2 whitespace-nowrap">{r.time ?? '—'}</td>
+                        <td className="px-2 py-2">{r.what}</td>
+                        <td className="px-2 py-2 font-medium">{r.read_as}</td>
+                        <td className="px-2 py-2">{r.clarity === 'CLEAR' ? 'ชัด' : 'ไม่ชัด'}</td>
+                        <td className="px-2 py-2">
+                          <span className={`px-2 py-0.5 rounded-full border text-xs font-semibold ${st.cls}`}>{st.label}</span>
+                          {r.note && <div className="text-xs text-gray-600 mt-1">{r.note}</div>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="card p-4 overflow-x-auto">
             <h3 className="font-semibold mb-3">Timeline Fix Recommendations</h3>

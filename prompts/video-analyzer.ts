@@ -1,9 +1,18 @@
 import { CONTENT_LEVELS, creativeScoreRubricText, dimensionMax, SCORE_DIMENSIONS, type ContentLevel } from './creative-score';
 
-export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v3-levels';
+export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v4-readings';
 
 export interface VideoAnalyzerContext {
-  product: { product_name: string; brand: string; usp: string | null; allowed_claims: string | null; banned_claims: string | null } | null;
+  product: {
+    product_name: string;
+    brand: string;
+    usp: string | null;
+    allowed_claims: string | null;
+    banned_claims: string | null;
+    /** spec / material / sizes / model names (products.ingredients) */
+    ingredients?: string | null;
+    usage?: string | null;
+  } | null;
   persona: { name: string; age_range: string | null; pains: string[]; desires: string[] } | null;
   objective: string | null;
   platform: string | null;
@@ -52,18 +61,28 @@ ${SCORE_DIMENSIONS.map((d) => `    "${d.key}": {"score": number (0-${maxText(d.k
   "storyboard_comparison": ${ctx.originalStoryboard ? `[
     {"aspect": string (e.g. "Product reveal timing", "Hook", "CTA", "Pacing", "Missing scenes"), "planned": string|null, "actual": string|null, "status": "Followed"|"Changed"|"Missing", "result": string|null, "recommendation": string|null}
   ]` : 'null (no storyboard was linked for comparison)'},
-  "risk_flags": string[] (compliance/claim risks found in the transcript or on-screen text — empty array if none, NEVER folded into score_total)
+  "risk_flags": string[] (compliance/claim risks found in the transcript or on-screen text — empty array if none, NEVER folded into score_total),
+  "on_screen_readings": [
+    {"time": "MM:SS", "what": string (Thai — e.g. "ชื่อรุ่นบนภาพ", "ตารางไซซ์ แถว M", "ราคา"), "read_as": string (exactly what you read, e.g. "M / 40-55 kg"), "clarity": "CLEAR"|"UNCLEAR", "vs_product_info": "MATCH"|"MISMATCH"|"NOT_IN_PRODUCT_INFO"|"CANNOT_TELL", "note": string|null (Thai)}
+  ] (every product name/model, size, weight, price, quantity or other number you read from on-screen text or the transcript — empty array if none)
 }
 
 Rules:
 - Write every what_works / what_hurts / recommendation / finding / note in Thai.
 - Judge each dimension by what it means for the clip's level (see the rubric) — e.g. a Level 1 clip without a price is CORRECT, a Level 3 clip without urgency or a hard CTA is NOT.
+- Product facts: the product info below (name, model names/aliases, spec, sizes) is the source of truth. A model name or code shown in the clip that appears in the product's aliases/spec is the SAME product, not a mismatch.
+- Frames are small, compressed stills, so on-screen numbers are often hard to read. NEVER deduct points or raise a risk flag because a number/name looks different when you could not read it clearly — mark it clarity "UNCLEAR" / vs_product_info "CANNOT_TELL" in on_screen_readings instead.
+- Only call something a mismatch (in what_hurts, risk_flags or timeline_findings) when it is CLEAR in the clip AND it clearly contradicts the product info; quote both values. If the product info has no data for it, use NOT_IN_PRODUCT_INFO and do not penalise.
 - timeline_findings must cover the whole video in short segments, not just problems — mark good segments KEEP.
 - Ground allowed/banned claims checks in the product info below; flag any banned claim usage in risk_flags.
 - Creative Score is a pre-flight filter, not a performance guarantee — say so implicitly by grounding recommendations in concrete evidence from the transcript/frames, not guesses.`;
 
   const contextLines = [
-    ctx.product ? `Product: ${ctx.product.product_name} (${ctx.product.brand}) — USP: ${ctx.product.usp ?? 'n/a'} — Allowed claims: ${ctx.product.allowed_claims ?? 'n/a'} — Banned claims: ${ctx.product.banned_claims ?? 'n/a'}` : 'Product: not specified',
+    ctx.product
+      ? `Product: ${ctx.product.product_name} (${ctx.product.brand}) — USP: ${ctx.product.usp ?? 'n/a'} — Allowed claims: ${ctx.product.allowed_claims ?? 'n/a'} — Banned claims: ${ctx.product.banned_claims ?? 'n/a'}` +
+        (ctx.product.ingredients ? `\nProduct spec / model names / sizes: ${ctx.product.ingredients}` : '') +
+        (ctx.product.usage ? `\nUsage: ${ctx.product.usage}` : '')
+      : 'Product: not specified',
     ctx.persona ? `Persona: ${ctx.persona.name} (${ctx.persona.age_range ?? 'n/a'}) — pains: ${ctx.persona.pains.join(', ')} — desires: ${ctx.persona.desires.join(', ')}` : 'Persona: not specified',
     `Objective: ${ctx.objective ?? 'not specified'}`,
     `Platform: ${ctx.platform ?? 'not specified'}`,

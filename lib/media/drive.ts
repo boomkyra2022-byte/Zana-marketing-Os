@@ -172,5 +172,20 @@ export async function downloadDriveFile(
     throw new DriveImportError('ดาวน์โหลดไฟล์ไม่สำเร็จระหว่างทาง กรุณาลองใหม่', 'download_failed');
   }
 
+  // Make sure the whole file arrived before anything tries to read it.
+  const onDisk = fs.existsSync(destPath) ? fs.statSync(destPath).size : 0;
+  const encoded = !!res.headers.get('content-encoding');
+  if (onDisk < 1024 || onDisk !== written || (!encoded && declaredLength > 0 && written !== declaredLength)) {
+    try {
+      fs.unlinkSync(destPath);
+    } catch {
+      /* ignore cleanup error */
+    }
+    throw new DriveImportError(
+      `ดาวน์โหลดคลิปจาก Google Drive ไม่ครบ (${(written / 1024 / 1024).toFixed(1)}MB${declaredLength ? ` จาก ${(declaredLength / 1024 / 1024).toFixed(1)}MB` : ''}) — ตรวจลิงก์และสิทธิ์แชร์ แล้วลองใหม่`,
+      'download_incomplete'
+    );
+  }
+
   return { mimeType: finalContentType || null, bytes: written };
 }
