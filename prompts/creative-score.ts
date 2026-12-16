@@ -156,7 +156,7 @@ export function verdictForScore(score: number): string {
 /** How generous the reviewer should be — shared by every level. */
 export const SCORING_CALIBRATION = `How to score (be fair, not strict — the goal is fewer needless re-edits):
 - Judge by MEANING, not exact wording. If a normal viewer would understand the step/idea, give it the points, even if the words differ from the script, the framework or the ideal phrasing. Never deduct for wording, grammar, accent or a slightly different phrase that means the same thing.
-- Give partial credit generously: a step/dimension that is present but could be stronger earns about 70-85% of its points; only one that is missing or confusing earns less than half.
+- Give partial credit generously: a step/dimension that is present but could be stronger (PARTIAL) earns about 75-90% of its points — "มีบางส่วน" is good enough to pass; only one that is truly missing or confusing earns less than half.
 - Deduct points only for problems that would really hurt this level's job (viewer drops off, does not get the point, does not trust it, does not know what to do next). Put polish ideas in "recommendation" WITHOUT taking points off.
 - Calibration: a clip that clearly does its level's job, with a few things to polish, should land around 72-80 (READY TO TEST). 85+ is for clips that are strong on almost every point. Below 55 only when the clip fails its level's job (e.g. no hook and the message is lost, or a Level 3 clip with no offer or no way to buy).`;
 
@@ -164,23 +164,45 @@ export const SCORING_CALIBRATION = `How to score (be fair, not strict — the go
  * Clamp each dimension to its max for the level and recompute the total and
  * verdict on the server, so the stored score always adds up.
  */
+/** Share of each dimension's max a clip keeps when every structure step is at least partly there. */
+export const STRUCTURE_FLOOR_PCT = 0.65;
+
+/** True when every step of the level's structure is YES or PARTIAL (none missing). */
+export function structureComplete(level: ContentLevel | null | undefined, structure: { step: string; present: string }[] | null | undefined) {
+  if (!isContentLevel(level) || !structure?.length) return false;
+  return CONTENT_LEVELS[level].structure.every((s) => {
+    const found = structure.find((x) => x.step === s.key);
+    return found?.present === 'YES' || found?.present === 'PARTIAL';
+  });
+}
+
 export function normalizeScores<T extends { score: number }>(
   breakdown: Partial<Record<DimensionKey, T>>,
-  level: ContentLevel | null | undefined
-): { breakdown: Partial<Record<DimensionKey, T>>; total: number; verdict: string } {
+  level: ContentLevel | null | undefined,
+  structure?: { step: string; present: string }[] | null
+): { breakdown: Partial<Record<DimensionKey, T>>; total: number; verdict: string; floorApplied: boolean } {
   const max = dimensionMax(level);
+  // Leniency: when the clip has every step of its level (even partly), no
+  // dimension drops below 65% of its points — so a complete clip can pass
+  // without chasing exact wording.
+  const floor = structureComplete(level, structure);
+  let floorApplied = false;
   const out: Partial<Record<DimensionKey, T>> = {};
   let total = 0;
   for (const key of Object.keys(max) as DimensionKey[]) {
     const e = breakdown[key];
     if (!e) continue;
-    const raw = Number.isFinite(e.score) ? e.score : 0;
+    let raw = Number.isFinite(e.score) ? e.score : 0;
+    if (floor && raw < max[key] * STRUCTURE_FLOOR_PCT) {
+      raw = max[key] * STRUCTURE_FLOOR_PCT;
+      floorApplied = true;
+    }
     const score = Math.round(Math.min(max[key], Math.max(0, raw)) * 10) / 10;
     out[key] = { ...e, score };
     total += score;
   }
   total = Math.round(total * 10) / 10;
-  return { breakdown: out, total, verdict: verdictForScore(total) };
+  return { breakdown: out, total, verdict: verdictForScore(total), floorApplied };
 }
 
 function levelRubric(def: ContentLevelDef) {

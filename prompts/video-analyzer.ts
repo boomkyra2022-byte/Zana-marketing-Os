@@ -1,6 +1,6 @@
 import { CONTENT_LEVELS, creativeScoreRubricText, dimensionMax, SCORE_DIMENSIONS, type ContentLevel } from './creative-score';
 
-export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v4-readings';
+export const PROMPT_VERSION_VIDEO_ANALYZER = 'video-analyzer-v5-lenient';
 
 export interface VideoAnalyzerContext {
   product: {
@@ -70,9 +70,9 @@ ${SCORE_DIMENSIONS.map((d) => `    "${d.key}": {"score": number (0-${maxText(d.k
 Rules:
 - Write every what_works / what_hurts / recommendation / finding / note in Thai.
 - Judge each dimension by what it means for the clip's level (see the rubric) — e.g. a Level 1 clip without a price is CORRECT, a Level 3 clip without urgency or a hard CTA is NOT.
-- Product facts: the product info below (name, model names/aliases, spec, sizes) is the source of truth. A model name or code shown in the clip that appears in the product's aliases/spec is the SAME product, not a mismatch.
-- Frames are small, compressed stills, so on-screen numbers are often hard to read. NEVER deduct points or raise a risk flag because a number/name looks different when you could not read it clearly — mark it clarity "UNCLEAR" / vs_product_info "CANNOT_TELL" in on_screen_readings instead.
-- Only call something a mismatch (in what_hurts, risk_flags or timeline_findings) when it is CLEAR in the clip AND it clearly contradicts the product info; quote both values. If the product info has no data for it, use NOT_IN_PRODUCT_INFO and do not penalise.
+- Product details shown in the clip (size chart, weights, measurements, model names/codes, colours, price tags): PRESENCE is what counts. If the clip shows a size chart / spec, give full credit for showing it. Do NOT check whether the values match the product info, do NOT deduct points for any difference, and do NOT mention value or name differences in what_hurts, risk_flags or timeline_findings. A model name or code in the clip (e.g. "Zana 368") is the same product as the one selected.
+- Just list what you read in on_screen_readings (vs_product_info there is information for the team only — it never affects the score). Frames are small stills, so mark hard-to-read values clarity "UNCLEAR".
+- risk_flags are for compliance only (banned claims, medical/guarantee claims, misleading promises) — never for size/spec/name differences.
 - timeline_findings must cover the whole video in short segments, not just problems — mark good segments KEEP.
 - Ground allowed/banned claims checks in the product info below; flag any banned claim usage in risk_flags.
 - Creative Score is a pre-flight filter, not a performance guarantee — say so implicitly by grounding recommendations in concrete evidence from the transcript/frames, not guesses.`;

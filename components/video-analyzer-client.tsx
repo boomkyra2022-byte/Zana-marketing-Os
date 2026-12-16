@@ -386,6 +386,9 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
               </div>
             )}
             {levelFit && levelFit.matches !== false && levelFit.note && <div className="mt-3 text-sm text-gray-600">✓ {levelFit.note}</div>}
+            {analysis.metadata?.structure_floor_applied && (
+              <div className="mt-2 text-xs text-gray-500">คลิปมีโครงครบทุกขั้น (มีบางส่วนก็นับ) — อนุโลมให้แต่ละด้านไม่ต่ำกว่า 65% ของคะแนนเต็ม</div>
+            )}
             {analysis.risk_flags?.length > 0 && (
               <div className="mt-3 text-sm text-red-600">
                 ⚠ Risk flags: {analysis.risk_flags.join(', ')}
@@ -438,7 +441,7 @@ export default function VideoAnalyzerClient({ products, personas, ideas, scripts
           {readings.length > 0 && (
             <div className="card p-4 overflow-x-auto">
               <h3 className="font-semibold mb-1">ค่าที่ AI อ่านได้จากคลิป</h3>
-              <p className="text-xs text-gray-500 mb-3">ชื่อรุ่น ไซซ์ น้ำหนัก ราคา ที่ AI อ่านจากภาพ/เสียง — ค่าที่อ่านไม่ชัดจะไม่ถูกหักคะแนน ถ้า &quot;ไม่ตรง&quot; ให้เช็กกับข้อมูลสินค้าในระบบ</p>
+              <p className="text-xs text-gray-500 mb-3">ชื่อรุ่น ไซซ์ น้ำหนัก ราคา ที่ AI อ่านจากภาพ/เสียง — ใช้ตรวจเองเท่านั้น ไม่มีผลต่อคะแนน (มีภาพไซซ์/สเปกก็นับว่ามีแล้ว)</p>
               <table className="w-full text-sm">
                 <thead className="bg-surface text-left text-gray-500">
                   <tr>

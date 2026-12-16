@@ -66,6 +66,7 @@ test('prompt gives the AI product spec/aliases and the no-penalty rule for unrea
   });
   assert.match(user, /Zana 368/);
   assert.match(system, /on_screen_readings/);
-  assert.match(system, /NEVER deduct points or raise a risk flag because a number\/name looks different when you could not read it clearly/);
+  assert.match(system, /PRESENCE is what counts/);
+  assert.match(system, /Do NOT check whether the values match the product info/);
   assert.ok(score.CONTENT_LEVELS[2]);
 });
