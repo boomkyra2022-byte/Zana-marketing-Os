@@ -57,6 +57,27 @@ test('normalizeScores clamps to the level max and recomputes total + verdict', (
   assert.equal(normalizeScores({ offer_cta: e(28) }, 1).breakdown.offer_cta.score, 10);
 });
 
+test('complete structure (YES/PARTIAL) keeps every dimension at 65% or more', () => {
+  const e = (x) => ({ score: x, what_works: null, what_hurts: null, recommendation: null });
+  // the Level 2 clip from the team's screenshot: 66 -> REVISE under the old rules
+  const bd = { hook: e(11), retention_pacing: e(10), message_clarity: e(12), product_benefit_integration: e(10), proof_trust: e(11), offer_cta: e(9), native_execution: e(3) };
+  const st = (p) => ['hook', 'pain', 'demonstration', 'proof', 'before_after'].map((k, i) => ({ step: k, present: i === 0 ? 'YES' : p }));
+  const plain = normalizeScores(bd, 2);
+  assert.equal(plain.total, 66);
+  assert.equal(plain.floorApplied, false);
+  const lenient = normalizeScores(bd, 2, st('PARTIAL'));
+  assert.equal(lenient.floorApplied, true);
+  assert.equal(lenient.breakdown.product_benefit_integration.score, 13);
+  assert.equal(lenient.breakdown.proof_trust.score, 13);
+  assert.equal(lenient.breakdown.native_execution.score, 3.3);
+  assert.equal(lenient.breakdown.hook.score, 11);
+  assert.ok(lenient.total >= 70, String(lenient.total));
+  assert.equal(lenient.verdict, 'READY TO TEST');
+  // a missing step means no floor
+  const missing = st('PARTIAL'); missing[3].present = 'NO';
+  assert.equal(normalizeScores(bd, 2, missing).floorApplied, false);
+});
+
 test('verdict thresholds have no gaps', () => {
   assert.equal(verdictForScore(54.9), 'REJECT');
   assert.equal(verdictForScore(55), 'REVISE');

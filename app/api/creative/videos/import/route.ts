@@ -269,7 +269,7 @@ export async function POST(request: Request) {
         // clamped to that level's weights and the total/verdict recomputed here.
         const contentLevel = (plannedLevel ?? analysis.content_level ?? analysis.level_fit?.detected_level ?? null) as ContentLevel | null;
         if (!contentLevel) throw new AIProviderError('AI ไม่ได้ระบุว่าคลิปนี้เป็น Level ไหน — ลองเลือก Level เองแล้ววิเคราะห์ใหม่', 502);
-        const normalized = normalizeScores(analysis.score_breakdown, contentLevel);
+        const normalized = normalizeScores(analysis.score_breakdown, contentLevel, analysis.level_structure);
         const levelFit = analysis.level_fit
           ? { ...analysis.level_fit, matches: analysis.level_fit.detected_level === contentLevel }
           : null;
@@ -289,6 +289,7 @@ export async function POST(request: Request) {
               level_structure: analysis.level_structure,
               level_fit: levelFit,
               on_screen_readings: analysis.on_screen_readings,
+              structure_floor_applied: normalized.floorApplied,
               ai_score_total: analysis.score_total
             },
             frames: readable.map((f) => ({ timestamp_sec: f.timestampSec })),
