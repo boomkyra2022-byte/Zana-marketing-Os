@@ -96,6 +96,20 @@ export async function updateMemberStatus(userId: string, status: string): Promis
   const { error } = await supabase.from('profiles').update({ status }).eq('id', userId);
   if (error) throw new Error(error.message);
 
+  // Approving also confirms the sign-up email. Otherwise an approved member
+  // who never clicked Supabase's confirmation mail still gets
+  // "Email not confirmed" at login (happened 16 Dec 2026).
+  if (status === 'approved') {
+    let serviceClient;
+    try {
+      serviceClient = createServiceRoleClient();
+    } catch {
+      throw new Error('อนุมัติแล้ว แต่ยืนยันอีเมลให้ไม่ได้ — ยังไม่ได้ตั้งค่า SUPABASE_SERVICE_ROLE_KEY');
+    }
+    const { error: confirmError } = await serviceClient.auth.admin.updateUserById(userId, { email_confirm: true });
+    if (confirmError) throw new Error(`อนุมัติแล้ว แต่ยืนยันอีเมลไม่สำเร็จ: ${confirmError.message}`);
+  }
+
   revalidatePath('/settings/team');
 }
 
