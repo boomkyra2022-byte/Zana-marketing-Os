@@ -136,19 +136,29 @@ export function dimensionMax(level: ContentLevel | null | undefined): Record<Dim
   return out;
 }
 
+// Loosened 16 Dec 2026 (team feedback: clips kept landing at 60-69 and being
+// sent back for small wording fixes). A clip that clearly does its level's job
+// should be able to pass at 70.
 export const VERDICT_THRESHOLDS = [
-  { min: 0, max: 59, verdict: 'REJECT' },
-  { min: 60, max: 74, verdict: 'REVISE' },
-  { min: 75, max: 84, verdict: 'READY TO TEST' },
+  { min: 0, max: 54, verdict: 'REJECT' },
+  { min: 55, max: 69, verdict: 'REVISE' },
+  { min: 70, max: 84, verdict: 'READY TO TEST' },
   { min: 85, max: 100, verdict: 'PRIORITY TEST' }
 ] as const;
 
 export function verdictForScore(score: number): string {
   if (score >= 85) return 'PRIORITY TEST';
-  if (score >= 75) return 'READY TO TEST';
-  if (score >= 60) return 'REVISE';
+  if (score >= 70) return 'READY TO TEST';
+  if (score >= 55) return 'REVISE';
   return 'REJECT';
 }
+
+/** How generous the reviewer should be — shared by every level. */
+export const SCORING_CALIBRATION = `How to score (be fair, not strict — the goal is fewer needless re-edits):
+- Judge by MEANING, not exact wording. If a normal viewer would understand the step/idea, give it the points, even if the words differ from the script, the framework or the ideal phrasing. Never deduct for wording, grammar, accent or a slightly different phrase that means the same thing.
+- Give partial credit generously: a step/dimension that is present but could be stronger earns about 70-85% of its points; only one that is missing or confusing earns less than half.
+- Deduct points only for problems that would really hurt this level's job (viewer drops off, does not get the point, does not trust it, does not know what to do next). Put polish ideas in "recommendation" WITHOUT taking points off.
+- Calibration: a clip that clearly does its level's job, with a few things to polish, should land around 72-80 (READY TO TEST). 85+ is for clips that are strong on almost every point. Below 55 only when the clip fails its level's job (e.g. no hook and the message is lost, or a Level 3 clip with no offer or no way to buy).`;
 
 /**
  * Clamp each dimension to its max for the level and recompute the total and
@@ -187,7 +197,8 @@ export function creativeScoreRubricText(level: ContentLevel | null) {
   const head = `Creative Score = weighted sum of 7 dimensions, total 100 points (this is a pre-flight filter, NOT a performance guarantee).
 Clips are scored against their Content Level (Content Video Framework): not every clip should sell — a clip is good when it does the job of its level.`;
   const tail = `Compliance/risk issues are reported separately as risk_flags — do NOT fold them into the score.
-Verdict thresholds: <60 REJECT, 60-74 REVISE, 75-84 READY TO TEST, 85+ PRIORITY TEST.`;
+${SCORING_CALIBRATION}
+Verdict thresholds: <55 REJECT, 55-69 REVISE, 70-84 READY TO TEST, 85+ PRIORITY TEST.`;
   if (level) {
     return `${head}
 The team planned this clip as LEVEL ${level}. Score it ONLY against this level's rubric:

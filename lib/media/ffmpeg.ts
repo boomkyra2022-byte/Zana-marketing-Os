@@ -4,6 +4,7 @@
 // max frames configurable, resize frames, extract audio once.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import ffmpegPath from 'ffmpeg-static';
@@ -29,6 +30,8 @@ export class MediaProcessingError extends Error {
 
 export interface VideoMetadata {
   durationSec: number;
+  /** Length of the picture track alone (can be shorter than the audio); null if the file has no video stream. */
+  videoDurationSec: number | null;
   width: number | null;
   height: number | null;
   codec: string | null;
@@ -54,8 +57,10 @@ export async function probeMetadata(filePath: string): Promise<VideoMetadata> {
       console.error('[ffprobe] no duration found, raw output:', stdout.slice(0, 2000));
       throw new MediaProcessingError('อ่านข้อมูลวิดีโอไม่สำเร็จ (ไม่พบความยาวไฟล์) — ไฟล์อาจเสียหายหรือไม่ใช่วิดีโอที่รองรับ', 'probe');
     }
+    const vDur = Number(videoStream?.duration ?? NaN);
     return {
       durationSec,
+      videoDurationSec: videoStream ? (Number.isFinite(vDur) && vDur > 0 ? vDur : durationSec) : null,
       width: videoStream?.width ?? null,
       height: videoStream?.height ?? null,
       codec: videoStream?.codec_name ?? null
@@ -110,16 +115,47 @@ export async function extractFrame(filePath: string, timestampSec: number, destP
   } catch {
     throw new MediaProcessingError(`ดึงภาพจากวิดีโอที่วินาที ${timestampSec} ไม่สำเร็จ`, 'frame_extract');
   }
+  // ffmpeg exits 0 but writes nothing when the timestamp is past the last
+  // decodable picture (e.g. the audio track runs longer than the video).
+  if (!fs.existsSync(destPath) || fs.statSync(destPath).size === 0) {
+    throw new MediaProcessingError(`ไม่มีภาพที่วินาที ${timestampSec}`, 'frame_extract');
+  }
 }
 
-export async function extractFrames(filePath: string, plan: FramePlan[], tmpDir: string, prefix: string): Promise<{ timestampSec: number; path: string }[]> {
-  const results: { timestampSec: number; path: string }[] = [];
+const FRAME_FILE_RE = /^frame_(\d+)\.jpg$/;
+
+/**
+ * Extracts one JPEG per planned timestamp into `frameDir` (a folder owned by
+ * this job only). Frames that fail are skipped, and the result is built from
+ * the files that really exist in the folder afterwards — never from the plan.
+ * Throws a readable error only when not a single frame could be read.
+ */
+export async function extractFrames(filePath: string, plan: FramePlan[], frameDir: string): Promise<{ timestampSec: number; path: string }[]> {
   for (let i = 0; i < plan.length; i++) {
-    const destPath = `${tmpDir}/${prefix}_frame_${i}.jpg`;
-    await extractFrame(filePath, plan[i].timestampSec, destPath);
-    results.push({ timestampSec: plan[i].timestampSec, path: destPath });
+    try {
+      await extractFrame(filePath, plan[i].timestampSec, path.join(frameDir, `frame_${i}.jpg`));
+    } catch (err: any) {
+      console.warn('[frames] skipped', plan[i].timestampSec, err?.message);
+    }
   }
-  return results;
+  return listFrameFiles(frameDir, plan);
+}
+
+export function listFrameFiles(frameDir: string, plan: FramePlan[]): { timestampSec: number; path: string }[] {
+  const frames: { timestampSec: number; path: string }[] = [];
+  for (const name of fs.readdirSync(frameDir)) {
+    const m = name.match(FRAME_FILE_RE);
+    if (!m) continue;
+    const i = Number(m[1]);
+    const full = path.join(frameDir, name);
+    if (!plan[i] || fs.statSync(full).size === 0) continue;
+    frames.push({ timestampSec: plan[i].timestampSec, path: full });
+  }
+  frames.sort((a, b) => a.timestampSec - b.timestampSec);
+  if (!frames.length) {
+    throw new MediaProcessingError('เปิดคลิปไม่ได้ — ตรวจลิงก์และสิทธิ์แชร์ (Anyone with the link) หรือไฟล์อาจเสีย ลองอัปโหลดใหม่', 'frame_extract');
+  }
+  return frames;
 }
 
 export interface DelogoRegion {

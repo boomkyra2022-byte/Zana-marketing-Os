@@ -58,12 +58,20 @@ test('normalizeScores clamps to the level max and recomputes total + verdict', (
 });
 
 test('verdict thresholds have no gaps', () => {
-  assert.equal(verdictForScore(59.9), 'REJECT');
-  assert.equal(verdictForScore(60), 'REVISE');
-  assert.equal(verdictForScore(74.9), 'REVISE');
-  assert.equal(verdictForScore(75), 'READY TO TEST');
+  assert.equal(verdictForScore(54.9), 'REJECT');
+  assert.equal(verdictForScore(55), 'REVISE');
+  assert.equal(verdictForScore(69.9), 'REVISE');
+  assert.equal(verdictForScore(70), 'READY TO TEST');
   assert.equal(verdictForScore(84.9), 'READY TO TEST');
   assert.equal(verdictForScore(85), 'PRIORITY TEST');
+});
+
+test('rubric tells the AI to judge meaning, not exact wording', () => {
+  for (const l of [1, 2, 3, null]) {
+    const t = creativeScoreRubricText(l);
+    assert.match(t, /Judge by MEANING, not exact wording/);
+    assert.match(t, /<55 REJECT, 55-69 REVISE, 70-84 READY TO TEST, 85\+ PRIORITY TEST/);
+  }
 });
 
 test('isContentLevel', () => {

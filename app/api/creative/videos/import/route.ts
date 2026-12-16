@@ -2,12 +2,11 @@ import { z } from 'zod';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { createClient } from '@/lib/supabase/server';
 import { getRelevantCreativeContext } from '@/lib/ai/context';
 import { callOpenAIVisionJSON, transcribeAudio, AIProviderError } from '@/lib/ai/openai';
 import { extractDriveFileId, downloadDriveFile, DriveImportError } from '@/lib/media/drive';
-import { probeMetadata, extractAudio, buildFrameSamplePlan, extractFrames, cleanupFiles, MediaProcessingError } from '@/lib/media/ffmpeg';
+import { probeMetadata, extractAudio, buildFrameSamplePlan, extractFrames, MediaProcessingError } from '@/lib/media/ffmpeg';
 import { buildVideoAnalyzerPrompt, PROMPT_VERSION_VIDEO_ANALYZER } from '@/prompts/video-analyzer';
 import { SCORE_DIMENSIONS, normalizeScores, type ContentLevel } from '@/prompts/creative-score';
 
@@ -78,6 +77,19 @@ const analysisSchema = z.object({
         step: z.string(),
         present: z.enum(['YES', 'PARTIAL', 'NO']),
         time: z.string().nullable().optional(),
+        note: z.string().nullable().optional()
+      })
+    )
+    .optional()
+    .default([]),
+  on_screen_readings: z
+    .array(
+      z.object({
+        time: z.string().nullable().optional(),
+        what: z.string(),
+        read_as: z.string(),
+        clarity: z.enum(['CLEAR', 'UNCLEAR']).catch('UNCLEAR'),
+        vs_product_info: z.enum(['MATCH', 'MISMATCH', 'NOT_IN_PRODUCT_INFO', 'CANNOT_TELL']).catch('CANNOT_TELL'),
         note: z.string().nullable().optional()
       })
     )
@@ -155,13 +167,17 @@ export async function POST(request: Request) {
 
       emit({ type: 'video_created', video });
 
-      const tmpDir = os.tmpdir();
-      const runId = randomUUID();
-      const videoPath = path.join(tmpDir, `zana_${runId}.mp4`);
-      const audioPath = path.join(tmpDir, `zana_${runId}.mp3`);
-      const framePaths: string[] = [];
+      // Every job gets its own temp folder, removed in `finally`, so parallel
+      // analyses never read or delete each other's files.
+      let workDir: string | null = null;
 
       try {
+        workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zana-va-'));
+        const videoPath = path.join(workDir, 'video.mp4');
+        const audioPath = path.join(workDir, 'audio.mp3');
+        const frameDir = path.join(workDir, 'frames');
+        fs.mkdirSync(frameDir);
+
         // ---- DOWNLOADING ----
         emit({ type: 'status', status: 'DOWNLOADING' });
         await downloadDriveFile(fileId, videoPath, { maxBytes: MAX_BYTES_DEFAULT });
@@ -169,13 +185,16 @@ export async function POST(request: Request) {
         // ---- EXTRACTING (metadata + audio + frames) ----
         await setStatus(video.id, 'EXTRACTING');
         const metadata = await probeMetadata(videoPath);
+        if (!metadata.videoDurationSec || metadata.videoDurationSec < 1) {
+          throw new MediaProcessingError('เปิดคลิปไม่ได้ — ไฟล์ไม่มีภาพวิดีโอหรือดาวน์โหลดมาไม่ครบ ตรวจลิงก์และสิทธิ์แชร์แล้วลองใหม่', 'probe');
+        }
         if (metadata.durationSec > MAX_MINUTES_DEFAULT * 60) {
           throw new MediaProcessingError(`วิดีโอยาว ${(metadata.durationSec / 60).toFixed(1)} นาที เกินกำหนด ${MAX_MINUTES_DEFAULT} นาที`, 'duration_limit');
         }
         await extractAudio(videoPath, audioPath);
-        const framePlan = buildFrameSamplePlan(metadata.durationSec, MAX_FRAMES_DEFAULT);
-        const frames = await extractFrames(videoPath, framePlan, tmpDir, runId);
-        framePaths.push(...frames.map((f) => f.path));
+        // Plan from the picture track (it can end before the audio), keeping clear of the last frame.
+        const framePlan = buildFrameSamplePlan(Math.max(0.5, metadata.videoDurationSec - 0.3), MAX_FRAMES_DEFAULT);
+        const frames = await extractFrames(videoPath, framePlan, frameDir);
 
         // ---- TRANSCRIBING ----
         await setStatus(video.id, 'TRANSCRIBING');
@@ -204,10 +223,16 @@ export async function POST(request: Request) {
           originalStoryboard = data ?? null;
         }
 
-        const imageDataUrls = frames.map((f) => {
-          const buf = fs.readFileSync(f.path);
-          return `data:image/jpeg;base64,${buf.toString('base64')}`;
-        });
+        const readable: { timestampSec: number; dataUrl: string }[] = [];
+        for (const f of frames) {
+          try {
+            readable.push({ timestampSec: f.timestampSec, dataUrl: `data:image/jpeg;base64,${fs.readFileSync(f.path).toString('base64')}` });
+          } catch {
+            /* frame vanished — skip it */
+          }
+        }
+        if (!readable.length) throw new MediaProcessingError('เปิดคลิปไม่ได้ — ตรวจลิงก์และสิทธิ์แชร์ (Anyone with the link) แล้วลองใหม่', 'frame_extract');
+        const imageDataUrls = readable.map((f) => f.dataUrl);
 
         const { system, user: userPrompt } = buildVideoAnalyzerPrompt({
           product: ctx.product,
@@ -215,7 +240,7 @@ export async function POST(request: Request) {
           objective: input.objective ?? null,
           platform: input.platform ?? null,
           transcript,
-          frameTimestamps: frames.map((f) => f.timestampSec),
+          frameTimestamps: readable.map((f) => f.timestampSec),
           durationSec: metadata.durationSec,
           originalIdea,
           originalScript,
@@ -263,9 +288,10 @@ export async function POST(request: Request) {
               content_level_source: plannedLevel ? 'team' : 'ai',
               level_structure: analysis.level_structure,
               level_fit: levelFit,
+              on_screen_readings: analysis.on_screen_readings,
               ai_score_total: analysis.score_total
             },
-            frames: frames.map((f) => ({ timestamp_sec: f.timestampSec })),
+            frames: readable.map((f) => ({ timestamp_sec: f.timestampSec })),
             score_total: normalized.total,
             score_breakdown: normalized.breakdown,
             verdict: normalized.verdict,
@@ -306,7 +332,13 @@ export async function POST(request: Request) {
         }
         emit({ type: 'error', error: message });
       } finally {
-        cleanupFiles([videoPath, audioPath, ...framePaths]);
+        if (workDir) {
+          try {
+            fs.rmSync(workDir, { recursive: true, force: true });
+          } catch {
+            /* best-effort cleanup */
+          }
+        }
         controller.close();
       }
     }
