@@ -3,6 +3,7 @@
 // "Security"/error-handling requirements: timeout + readable error on every AI call).
 
 import { createClient } from '@/lib/supabase/server';
+import { fetchWithRetry, isQuotaExhausted } from './retry';
 
 export class AIProviderError extends Error {
   status: number;
@@ -30,7 +31,10 @@ export async function toProviderError(res: Response, context = 'OpenAI'): Promis
     return new AIProviderError('OpenAI API key หมดอายุหรือไม่ถูกต้อง — อัปเดต OPENAI_API_KEY ใน Vercel แล้ว Redeploy', 502);
   }
   if (status === 429) {
-    return new AIProviderError('เครดิต OpenAI หมดหรือเรียกถี่เกินไป', 429);
+    if (isQuotaExhausted(errText)) {
+      return new AIProviderError('เครดิต OpenAI หมด — เติมเครดิตที่ platform.openai.com แล้วลองใหม่', 429);
+    }
+    return new AIProviderError('OpenAI รับงานไม่ทัน (มีคนใช้พร้อมกันหลายงาน) — ระบบลองใหม่ให้แล้วยังไม่ผ่าน รอสัก 1 นาทีแล้วกดใหม่', 429);
   }
   if (status >= 500) {
     return new AIProviderError('OpenAI ขัดข้องชั่วคราว ลองใหม่', 503);
@@ -75,16 +79,21 @@ async function resolveChatModel(explicit?: string): Promise<string> {
 // the user picks such a model in Settings, retry once without temperature
 // instead of failing the whole feature.
 async function postChatCompletion(apiKey: string, body: Record<string, unknown>, timeoutMs: number): Promise<Response> {
+  // Each attempt gets its own timeout; rate limits / 5xx are retried with backoff.
   const send = (payload: Record<string, unknown>) =>
-    fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
+    fetchWithRetry(
+      () =>
+        fetch('https://api.openai.com/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(timeoutMs)
+        }),
+      { onRetry: ({ attempt, status, waitMs }) => console.warn(`[OpenAI] retry ${attempt} after ${status ?? 'network error'}, waiting ${waitMs}ms`) }
+    );
 
   const res = await send(body);
   if (res.status === 400 && 'temperature' in body) {
@@ -221,12 +230,16 @@ export async function transcribeAudio(opts: { fileBuffer: Buffer; filename: stri
 
   let res: Response;
   try {
-    res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 120000)
-    });
+    res = await fetchWithRetry(
+      () =>
+        fetch('https://api.openai.com/v1/audio/transcriptions', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: form,
+          signal: AbortSignal.timeout(opts.timeoutMs ?? 120000)
+        }),
+      { onRetry: ({ attempt, status, waitMs }) => console.warn(`[OpenAI Transcription] retry ${attempt} after ${status ?? 'network error'}, waiting ${waitMs}ms`) }
+    );
   } catch (err: any) {
     if (err?.name === 'TimeoutError') {
       throw new AIProviderError(`Transcription timed out after ${(opts.timeoutMs ?? 120000) / 1000}s`, 504);
