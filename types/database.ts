@@ -594,6 +594,13 @@ export interface StudioClient {
   created_by: string | null;
   created_at: string;
   weekly_auto?: boolean; // migration 0034 — automatic Monday brief
+  // migration 0038 — brand kit used by Post Maker
+  logo_path?: string | null;
+  brand_primary?: string | null;
+  brand_background?: string | null;
+  brand_accent?: string | null;
+  brand_font?: string | null;
+  contact?: string | null;
   updated_at: string;
 }
 

@@ -9,6 +9,7 @@ import {
   STUDIO_FUNNEL,
   type StudioFormat
 } from '@/prompts/content-studio';
+import BrandKitForm from '@/components/brand-kit-form';
 import ContentStudioSalon, { useSalonRun, type SalonInfo, type SalonWeek } from '@/components/content-studio-salon';
 
 interface Props {
@@ -804,6 +805,10 @@ export default function ContentStudioClient({ initialClients, initialPosts }: Pr
                 <p className="text-sm text-[var(--text-muted)] mt-4">
                   อัปเดตล่าสุด {new Date(client.updated_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })} · ช่องโปร/ราคาควรอัปเดตทุกครั้งที่ลูกค้าเปลี่ยนโปร
                 </p>
+                <div className="border-t border-[var(--border)] mt-4 pt-4">
+                  <h3 className="font-semibold mb-2">ชุดแบรนด์สำหรับ Post Maker</h3>
+                  <BrandKitForm key={client.id} client={client} canWrite onSaved={(c) => setClients((cs) => cs.map((x) => (x.id === c.id ? c : x)))} />
+                </div>
               </div>
             )}
           </>
