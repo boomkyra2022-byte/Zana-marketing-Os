@@ -16,6 +16,11 @@ export const SIZE_KEYS = Object.keys(POST_SIZES) as PostSize[];
 export const TEMPLATES = { promo: 'โปรโมชันสินค้า', knowledge: 'ความรู้', review: 'รีวิวจริง' } as const;
 export type PostTemplate = keyof typeof TEMPLATES;
 
+// Design style. Posts saved before looks existed have no value and keep the
+// original 'classic' drawing, so an approved post never changes its appearance.
+export const LOOKS = { poster: 'เต็มภาพ', frame: 'กรอบโค้ง', classic: 'แบ่งช่อง (แบบเดิม)' } as const;
+export type PostLook = keyof typeof LOOKS;
+
 export const CATEGORIES = { kids_perfume: 'น้ำหอมเด็ก', teeth_whitening: 'ฟอกฟัน', other: 'อื่นๆ' } as const;
 export type PostCategory = keyof typeof CATEGORIES;
 
@@ -49,6 +54,7 @@ const fontSchema = z.string().refine(isPostFont).transform((v) => v as PostFont)
 
 export const docSchema = z.object({
   v: z.literal(1),
+  look: z.enum(['poster', 'frame', 'classic']).optional(),
   brand: z.object({
     name: z.string().max(200),
     logo_path: imagePathSchema.nullable(),
@@ -110,9 +116,13 @@ export interface BrandSource {
   contact?: string | null;
 }
 
+// Brand Card names can carry an internal note, e.g. "Aura (ชื่อทางการรอยืนยัน)".
+// That note must never be printed on a post.
+export const displayName = (name: string) => name.replace(/\s*[(（][^)）]*(?:ชื่อ|รอ|ยืนยัน|หมายเหตุ|ชั่วคราว|TBC|draft)[^)）]*[)）]/gi, '').trim() || name.trim();
+
 export function brandSnapshot(c: BrandSource): PostDoc['brand'] {
   return {
-    name: c.name,
+    name: displayName(c.name),
     logo_path: c.logo_path ?? null,
     primary: c.brand_primary ?? DEFAULT_KIT.primary,
     background: c.brand_background ?? DEFAULT_KIT.background,
@@ -126,6 +136,7 @@ export function emptyDoc(c: BrandSource): PostDoc {
   const f = () => ({ x: 0.5, y: 0.5, zoom: 1 });
   return {
     v: 1,
+    look: 'poster',
     brand: brandSnapshot(c),
     headline: '',
     sub: '',

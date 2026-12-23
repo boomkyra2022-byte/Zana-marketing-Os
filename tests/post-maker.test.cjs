@@ -101,3 +101,22 @@ test('text colors reach the target contrast on any brand color', () => {
       assert.ok(Math.max(render.contrast('#ffffff', f), render.contrast('#1a1410', f)) >= 7, `fill ${c}`);
     }
 });
+
+test('internal notes in a brand name never reach the picture', () => {
+  assert.equal(types.displayName('Aura Nail (ชื่อที่ใช้ในงานออกแบบ: Aura Nail Studio; ชื่อทางการรอยืนยัน)'), 'Aura Nail');
+  assert.equal(types.displayName('ZANA (Thailand)'), 'ZANA (Thailand)');
+  assert.equal(types.emptyDoc({ name: 'Aura (รอยืนยัน)' }).brand.name, 'Aura');
+});
+test('posts saved before design styles still load, without a style', () => {
+  const { look, ...old } = doc();
+  assert.equal(look, 'poster');
+  assert.equal(types.docSchema.parse(old).look, undefined);
+});
+test('balanced headline keeps the text and the number of lines', () => {
+  const m = (s) => render.graphemes(s).length;
+  const text = 'ชอบเล็บแต่งพร็อพ? ที่นี่มีงานปั้นด้วย';
+  const a = render.wrapText(m, text, 24);
+  const b = render.balanceText(m, text, 24);
+  assert.equal(b.length, a.length);
+  assert.equal(b.join('').replace(/ /g, ''), text.replace(/ /g, ''));
+});

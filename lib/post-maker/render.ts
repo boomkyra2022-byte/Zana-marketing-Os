@@ -3,7 +3,7 @@
 // two cannot differ. All text and the logo are drawn here by code, never by AI.
 // Every template has its own arrangement per size (see layoutFor); images are
 // cropped or letterboxed, never stretched.
-import { POST_SIZES, type PostCategory, type PostDoc, type PostSize, type PostTemplate } from './types';
+import { displayName, POST_SIZES, type PostCategory, type PostDoc, type PostSize, type PostTemplate } from './types';
 
 export interface PostImages {
   photo: CanvasImageSource & { width: number; height: number } | null;
@@ -15,9 +15,9 @@ export interface RenderResult {
 }
 interface Rect { x: number; y: number; w: number; h: number }
 type BlockKey = 'headline' | 'sub' | 'points' | 'steps' | 'price' | 'cta' | 'quote' | 'source' | 'contact';
-interface Region { rect: Rect; blocks: BlockKey[]; bg: string; align?: 'left' | 'center'; valign?: 'top' | 'center'; name: string }
+interface Region { rect: Rect; blocks: BlockKey[]; bg: string; align?: 'left' | 'center'; valign?: 'top' | 'center' | 'bottom'; name: string }
 interface Layout { fills: { rect: Rect; color: string; radius?: number }[]; image: (Rect & { radius?: number }) | null; logo: Rect; logoAlign: 'left' | 'center'; regions: Region[] }
-interface Block { h: number; draw: (x: number, y: number) => void }
+interface Block { h: number; lines?: number; draw: (x: number, y: number) => void }
 type Ctx = CanvasRenderingContext2D;
 
 export const fontFamily = (font: string) => `PM ${font}`;
@@ -105,6 +105,25 @@ export function wrapText(measure: (s: string) => number, text: string, width: nu
   return lines;
 }
 
+// Same number of lines, but the narrowest box that still gives it: avoids a
+// headline that ends in one lonely word.
+export function balanceText(measure: (s: string) => number, text: string, width: number): string[] {
+  const full = wrapText(measure, text, width);
+  if (full.length < 2) return full;
+  let lo = width / full.length / 1.5;
+  let hi = width;
+  let best = full;
+  for (let i = 0; i < 9; i++) {
+    const mid = (lo + hi) / 2;
+    const lines = wrapText(measure, text, mid);
+    if (lines.length === full.length && lines.every((l) => measure(l) <= mid)) {
+      best = lines;
+      hi = mid;
+    } else lo = mid;
+  }
+  return best;
+}
+
 // ---- drawing helpers ----
 function roundRect(ctx: Ctx, r: Rect, radius: number) {
   const k = Math.min(radius, r.w / 2, r.h / 2);
@@ -123,6 +142,42 @@ export function placeImage(iw: number, ih: number, box: Rect, focus: { x: number
   const w = iw * scale;
   const h = ih * scale;
   return { x: box.x + (box.w - w) * focus.x, y: box.y + (box.h - h) * focus.y, w, h };
+}
+
+const rgba = (hex: string, a: number) => `rgba(${rgb(hex).join(',')},${a})`;
+
+function archPath(ctx: Ctx, r: Rect) {
+  const k = r.w / 2;
+  ctx.beginPath();
+  ctx.moveTo(r.x, r.y + r.h);
+  ctx.lineTo(r.x, r.y + k);
+  ctx.arc(r.x + k, r.y + k, k, Math.PI, 0);
+  ctx.lineTo(r.x + r.w, r.y + r.h);
+  ctx.closePath();
+}
+function sparkle(ctx: Ctx, x: number, y: number, r: number, color: string) {
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.quadraticCurveTo(x, y, x, y + r);
+  ctx.quadraticCurveTo(x, y, x - r, y);
+  ctx.quadraticCurveTo(x, y, x, y - r);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+// A round logo saved on a square backing has four matching corners that differ
+// from the middle of each side. Those corners are cut off when it is drawn.
+function isRoundLogo(ctx: Ctx, logo: NonNullable<PostImages['logo']>) {
+  if (Math.abs(logo.width / logo.height - 1) > 0.1) return false;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.drawImage(logo, 0, 0, 64, 64);
+  const d = ctx.getImageData(0, 0, 64, 64).data;
+  ctx.clearRect(0, 0, 64, 64);
+  const at = (x: number, y: number) => Array.from(d.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 4));
+  const far = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  const corners = [at(3, 3), at(60, 3), at(3, 60), at(60, 60)];
+  const sides = [at(32, 4), at(59, 32), at(32, 59), at(4, 32)];
+  return corners.every((c) => far(c, corners[0]) < 45) && sides.filter((s) => far(s, corners[0]) > 60).length >= 3;
 }
 
 const FOOTER = 120;
@@ -219,23 +274,28 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
   const overflow: string[] = [];
   const shrunk: string[] = [];
 
+  const look = doc.look ?? 'classic';
+  const modern = look !== 'classic';
+
   const setFont = (px: number, bold: boolean) => {
     ctx.font = `${bold ? 700 : 400} ${px}px "${family}"`;
   };
 
-  function textBlock(text: string, o: { px: number; min: number; f: number; bold?: boolean; color: string; width: number; align?: 'left' | 'center' }): Block & { width: number } {
+  function textBlock(text: string, o: { px: number; min: number; f: number; bold?: boolean; color: string; width: number; align?: 'left' | 'center'; title?: string }): Block & { width: number } {
     const px = Math.round(Math.max(o.min, o.px * o.f));
     setFont(px, !!o.bold);
-    const lines = wrapText((s) => ctx.measureText(s).width, text, o.width);
+    const lines = (o.title ? balanceText : wrapText)((s) => ctx.measureText(s).width, text, o.width);
     // Line box = the font's own ascent + descent, so stacked vowels and tone
     // marks (ที่ ปู่ ฟื้น) never touch the line above or get cut off.
     const m = ctx.measureText('ปี่ฟื้นกฎุ');
-    const asc = Math.max(m.fontBoundingBoxAscent || px * 1.1, m.actualBoundingBoxAscent);
-    const desc = Math.max(m.fontBoundingBoxDescent || px * 0.4, m.actualBoundingBoxDescent);
+    // Big titles use the measured ink of the tallest marks instead: tighter, still no collision.
+    const asc = o.title ? m.actualBoundingBoxAscent * 1.03 : Math.max(m.fontBoundingBoxAscent || px * 1.1, m.actualBoundingBoxAscent);
+    const desc = o.title ? m.actualBoundingBoxDescent * 1.03 : Math.max(m.fontBoundingBoxDescent || px * 0.4, m.actualBoundingBoxDescent);
     const lh = asc + desc;
     const width = Math.max(0, ...lines.map((l) => ctx.measureText(l).width));
     return {
       h: lines.length * lh,
+      lines: lines.length,
       width,
       draw: (x, y) => {
         setFont(px, !!o.bold);
@@ -244,6 +304,8 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
         ctx.textBaseline = 'alphabetic';
         lines.forEach((l, i) => {
           const dx = o.align === 'center' ? (o.width - ctx.measureText(l).width) / 2 : 0;
+          // `title` = color of the closing line, for a two-tone headline
+          if (o.title && lines.length > 1 && i === lines.length - 1) ctx.fillStyle = o.title;
           ctx.fillText(l, x + dx, y + i * lh + asc);
         });
       }
@@ -261,6 +323,10 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
 
     if (key === 'headline') {
       if (!doc.headline.trim()) return null;
+      if (modern) {
+        const px = template === 'review' ? 62 : narrow ? 80 : size === 'square' ? 88 : 98;
+        return textBlock(doc.headline, { px: px * hs, min: doc.senior ? 48 : 42, f, bold: true, color: look === 'poster' ? ink : readable(doc.brand.primary, region.bg, Math.max(ratio, 6)), title: readable(doc.brand.accent, region.bg, ratio), width: w, align });
+      }
       const base = template === 'review' ? 52 : narrow ? 66 : size === 'story' ? 88 : 80;
       const color = region.bg === primary ? ink : readable(doc.brand.primary, region.bg, ratio);
       return textBlock(doc.headline, { px: base * hs, min: doc.senior ? 48 : 40, f, bold: true, color, width: w, align });
@@ -282,6 +348,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       return {
         h: rows.reduce((a, b) => a + hOf(b), 0) + gap * (rows.length - 1),
         draw: (x, y) => {
+          if (align === 'center' && !numbered) x += Math.max(0, (inner - Math.max(...rows.map((b) => b.width))) / 2);
           rows.forEach((b, i) => {
             const h = hOf(b);
             if (numbered) {
@@ -323,7 +390,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     }
     if (key === 'price') {
       if (!doc.price.trim() && !doc.promo.trim()) return null;
-      const promo = doc.promo.trim() ? textBlock(doc.promo, { px: 36 * bs, min: minBody, f, bold: true, color: readable(doc.brand.accent, region.bg, ratio), width: w }) : null;
+      const promo = doc.promo.trim() ? textBlock(doc.promo, { px: 36 * bs, min: minBody, f, bold: true, color: readable(doc.brand.accent, region.bg, ratio), width: w, align }) : null;
       const pad = 28 * f;
       const price = doc.price.trim() ? textBlock(doc.price, { px: (narrow ? 60 : 72) * bs, min: doc.senior ? 46 : 38, f, bold: true, color: inkOn(accent), width: w - pad * 2 }) : null;
       const gap = promo && price ? 8 : 0;
@@ -333,6 +400,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
           promo?.draw(x, y);
           if (!price) return;
           const py = y + (promo?.h ?? 0) + gap;
+          if (align === 'center') x += (w - price.width - pad * 2) / 2;
           roundRect(ctx, { x, y: py, w: price.width + pad * 2, h: price.h + 12 }, 24);
           ctx.fillStyle = accent;
           ctx.fill();
@@ -343,7 +411,8 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     if (key === 'cta') {
       if (!doc.cta.trim()) return null;
       const pad = 36 * f;
-      const t = textBlock(doc.cta, { px: 38 * bs, min: minBody, f, bold: true, color: inkOn(primary), width: w - pad * 2 });
+      const fill = look === 'poster' ? accent : primary;
+      const t = textBlock(doc.cta, { px: 38 * bs, min: minBody, f, bold: true, color: inkOn(fill), width: w - pad * 2 });
       const bw = t.width + pad * 2;
       const h = t.h + 24 * f;
       return {
@@ -351,7 +420,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
         draw: (x, y) => {
           const bx = align === 'center' ? x + (w - bw) / 2 : x;
           roundRect(ctx, { x: bx, y, w: bw, h }, h / 2);
-          ctx.fillStyle = primary;
+          ctx.fillStyle = fill;
           ctx.fill();
           t.draw(bx + pad, y + 12 * f);
         }
@@ -360,20 +429,21 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     if (key === 'quote') {
       if (!doc.review.text.trim()) return null;
       const markH = 70 * f;
-      const t = textBlock(doc.review.text, { px: (narrow ? 40 : 46) * bs, min: doc.senior ? 36 : 28, f, color: ink, width: w });
+      const t = textBlock(doc.review.text, { px: (narrow ? 40 : 46) * bs, min: doc.senior ? 36 : 28, f, color: ink, width: w, align });
       return {
         h: markH + 12 + t.h,
         draw: (x, y) => {
-          ctx.fillStyle = accent;
+          const qx = align === 'center' ? x + (w - markH * 1.1) / 2 : x;
+          ctx.fillStyle = modern ? readable(doc.brand.accent, region.bg, 3) : accent;
           for (const dx of [0, markH * 0.62]) {
             ctx.beginPath();
-            ctx.arc(x + dx + markH * 0.24, y + markH * 0.62, markH * 0.24, 0, Math.PI * 2);
+            ctx.arc(qx + dx + markH * 0.24, y + markH * 0.62, markH * 0.24, 0, Math.PI * 2);
             ctx.fill();
             ctx.beginPath();
-            ctx.moveTo(x + dx, y + markH * 0.62);
-            ctx.quadraticCurveTo(x + dx, y + markH * 0.12, x + dx + markH * 0.42, y + markH * 0.06);
-            ctx.lineTo(x + dx + markH * 0.42, y + markH * 0.2);
-            ctx.quadraticCurveTo(x + dx + markH * 0.2, y + markH * 0.28, x + dx + markH * 0.24, y + markH * 0.5);
+            ctx.moveTo(qx + dx, y + markH * 0.62);
+            ctx.quadraticCurveTo(qx + dx, y + markH * 0.12, qx + dx + markH * 0.42, y + markH * 0.06);
+            ctx.lineTo(qx + dx + markH * 0.42, y + markH * 0.2);
+            ctx.quadraticCurveTo(qx + dx + markH * 0.2, y + markH * 0.28, qx + dx + markH * 0.24, y + markH * 0.5);
             ctx.closePath();
             ctx.fill();
           }
@@ -383,13 +453,13 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     }
     if (key === 'source') {
       if (!doc.review.source.trim()) return null;
-      return textBlock(`รีวิวจาก ${doc.review.source.trim()}`, { px: 32 * bs, min: minBody, f, bold: true, color: readable(doc.brand.primary, region.bg, ratio), width: w });
+      return textBlock(`รีวิวจาก ${doc.review.source.trim()}`, { px: 32 * bs, min: minBody, f, bold: true, color: readable(doc.brand.primary, region.bg, ratio), width: w, align });
     }
     // contact footer + the fixed age line for kids' perfume
     const parts: Block[] = [];
-    const contact = doc.brand.contact.trim() || doc.brand.name.trim();
-    if (contact) parts.push(textBlock(contact, { px: 34 * seniorK, min: 26, f, bold: true, color: ink, width: w, align: 'center' }));
-    if (category === 'kids_perfume') parts.push(textBlock('สำหรับเด็กอายุ 2 ปีขึ้นไป', { px: 28 * seniorK, min: 26, f, color: ink, width: w, align: 'center' }));
+    const contact = doc.brand.contact.trim() || (modern ? displayName(doc.brand.name) : doc.brand.name.trim());
+    if (contact) parts.push(textBlock(contact, { px: (modern ? 30 : 34) * seniorK, min: 26, f, bold: true, color: ink, width: w, align: modern ? align : 'center' }));
+    if (category === 'kids_perfume') parts.push(textBlock('สำหรับเด็กอายุ 2 ปีขึ้นไป', { px: 28 * seniorK, min: 26, f, color: ink, width: w, align: modern ? align : 'center' }));
     return {
       h: parts.reduce((a, b) => a + b.h, 0),
       draw: (x, y) => {
@@ -400,6 +470,8 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       }
     };
   }
+
+  if (modern) return drawLook();
 
   const layout = layoutFor(template, size, !!images.photo, { primary, bg, card: cardColor });
 
@@ -491,4 +563,183 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
   }
   ctx.restore();
   return { overflow, shrunk };
+
+  // ---- 'poster' and 'frame' looks ----
+  function drawLook(): RenderResult {
+    const poster = look === 'poster';
+    const story = size === 'story';
+    const photo = images.photo;
+    const round = !!images.logo && isRoundLogo(ctx, images.logo);
+    // Text on a photo sits on this color; it is dense enough behind the text to
+    // keep the contrast even over a white picture.
+    const deep = doc.senior ? '#ffffff' : mix(doc.brand.primary, '#0d0508', 0.72);
+    const ground = poster ? deep : bg;
+    const soft = mix(bg, doc.brand.primary, doc.senior ? 0.08 : 0.2);
+    const tint = poster ? mix(deep, doc.brand.primary, doc.senior ? 0.1 : 0.28) : soft;
+    // Colors are checked against the worst background a letter can land on.
+    const behind = poster && photo ? mix(deep, doc.senior ? '#000000' : '#ffffff', 0.14) : tint;
+    const keys: BlockKey[] = template === 'promo' ? ['headline', 'sub', 'points', 'price', 'cta'] : template === 'knowledge' ? ['headline', 'sub', 'steps', 'cta'] : ['headline', 'sub', 'quote', 'source', 'cta'];
+    // Story: keep everything out of the top 250px and bottom 300px.
+    const bottom = story ? 1600 : H - 44;
+    const side = !poster && size === 'square' && !!photo;
+    const align = poster && photo ? 'left' : side ? 'left' : 'center';
+    const arch: Rect | null = poster || !photo ? null
+      : side ? { x: 600, y: 84, w: 420, h: H - 84 }
+      : story ? { x: 150, y: 256, w: 780, h: 640 } : { x: 170, y: 64, w: 740, h: doc.senior ? 470 : 560 };
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    // contact line first: the main text stacks on top of it
+    const footRegion: Region = { name: 'ช่องทางติดต่อ', rect: { x: 64, y: 0, w: side ? 500 : W - 128, h: 130 }, blocks: ['contact'], bg: behind, align };
+    let ff = 1;
+    let foot = makeBlock('contact', footRegion, ff);
+    while (foot && foot.h > footRegion.rect.h && ff > 0.6) foot = makeBlock('contact', footRegion, (ff -= 0.05));
+    if (foot && foot.h > footRegion.rect.h) overflow.push(footRegion.name);
+    const footY = bottom - (foot?.h ?? 0);
+
+    const logoH = side ? 128 : 132;
+    const logoY = poster ? (story ? 262 : 48) : arch && !side ? arch.y + arch.h - logoH / 2 : story ? 270 : 60;
+    const top = poster && photo ? (story ? 640 : size === 'square' ? 300 : 420) : logoY + logoH + 24;
+    const textBottom = footY - 34;
+    const region: Region = { name: 'เนื้อหาหลัก', rect: { x: 64, y: top, w: side ? 500 : W - 128, h: textBottom - top }, blocks: keys, bg: behind, align };
+    const gap = 20;
+    const build = (f: number) => {
+      const blocks = keys.map((k) => makeBlock(k, region, f)).filter((b): b is Block => !!b);
+      return { blocks, h: blocks.reduce((a, b) => a + b.h, 0) + gap * Math.max(0, blocks.length - 1) };
+    };
+    let f = 1;
+    let main = build(f);
+    while (main.h > region.rect.h && f > 0.5) main = build((f -= 0.04));
+    // Little text: let it grow, so a headline on its own still fills the post.
+    if (f === 1) {
+      for (let g = 1.05; g <= 1.4; g += 0.05) {
+        const next = build(g);
+        if (next.h > region.rect.h * (poster && photo ? 0.55 : 0.62) || next.blocks[0]?.lines !== main.blocks[0]?.lines) break;
+        main = next;
+      }
+    }
+    if (main.h > region.rect.h + 0.5) overflow.push(region.name);
+    else if (f < 0.99) shrunk.push(region.name);
+    const textY = poster && photo ? textBottom - main.h : region.rect.y + Math.max(0, (region.rect.h - main.h) / 2);
+
+    // background
+    if (poster && photo) {
+      ctx.fillStyle = deep;
+      ctx.fillRect(0, 0, W, H);
+      // "whole picture" mode fits the photo into the part the text leaves free
+      const box = doc.image_fit === 'cover' ? { x: 0, y: 0, w: W, h: H } : { x: 0, y: 0, w: W, h: Math.max(H * 0.35, textY - 20) };
+      const p = placeImage(photo.width, photo.height, box, doc.focus[size], doc.image_fit);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(box.x, box.y, box.w, box.h);
+      ctx.clip();
+      ctx.drawImage(photo, p.x, p.y, p.w, p.h);
+      ctx.restore();
+      const fade = 240;
+      const start = Math.max(0, textY - fade);
+      const g = ctx.createLinearGradient(0, start, 0, H);
+      const at = (y: number) => Math.min(1, Math.max(0, (y - start) / (H - start)));
+      g.addColorStop(0, rgba(deep, 0));
+      g.addColorStop(at(textY - 100), rgba(deep, 0.5));
+      g.addColorStop(at(textY - 8), rgba(deep, 0.86));
+      g.addColorStop(1, rgba(deep, 0.97));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, start, W, H - start);
+    } else {
+      ctx.fillStyle = ground;
+      ctx.fillRect(0, 0, W, H);
+      const dots: [number, number, number][] = side ? [[W - 120, H - 260, 520]] : [[W * 0.98, H * 0.1, W * 0.42], [W * 0.02, H * 0.96, W * 0.36]];
+      ctx.fillStyle = tint;
+      for (const [x, y, r] of dots) {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (arch && photo) {
+      archPath(ctx, { x: arch.x - 20, y: arch.y - 20, w: arch.w + 40, h: arch.h + (side ? 40 : 20) });
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.save();
+      archPath(ctx, arch);
+      ctx.clip();
+      ctx.fillStyle = soft;
+      ctx.fillRect(arch.x, arch.y, arch.w, arch.h);
+      const p = placeImage(photo.width, photo.height, arch, doc.focus[size], doc.image_fit);
+      ctx.drawImage(photo, p.x, p.y, p.w, p.h);
+      ctx.restore();
+      const star = readable(doc.brand.accent, bg, 2);
+      sparkle(ctx, arch.x + 14, arch.y + 60, 40, star);
+      sparkle(ctx, arch.x - 34, arch.y + 124, 20, star);
+      if (!side) sparkle(ctx, arch.x + arch.w + 30, arch.y + arch.h - 90, 30, star);
+    }
+
+    // logo
+    const mid = !(poster && photo) && !side;
+    if (images.logo) {
+      const plate = round ? 6 : 14;
+      const s = Math.min(((round ? logoH : 360) - plate * 2) / images.logo.width, (logoH - plate * 2) / images.logo.height);
+      const lw = images.logo.width * s;
+      const lh = images.logo.height * s;
+      const pw = lw + plate * 2;
+      const ph = round ? pw : lh + plate * 2;
+      const x = mid ? (W - pw) / 2 : 56;
+      const y = logoY + (mid ? (logoH - ph) / 2 : 0);
+      ctx.save();
+      ctx.shadowColor = 'rgba(20,10,10,0.25)';
+      ctx.shadowBlur = 20;
+      ctx.shadowOffsetY = 4;
+      roundRect(ctx, { x, y, w: pw, h: ph }, round ? pw : 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      if (round) {
+        ctx.beginPath();
+        ctx.arc(x + pw / 2, y + ph / 2, (Math.min(lw, lh) / 2) * 0.97, 0, Math.PI * 2);
+        ctx.clip();
+      }
+      ctx.drawImage(images.logo, x + plate, y + plate, lw, lh);
+      ctx.restore();
+    } else if (displayName(doc.brand.name)) {
+      const o = { px: 38, min: 20, bold: true, color: readable(doc.brand.primary, '#ffffff', ratio), width: 380 };
+      let nf = 1;
+      let t = textBlock(displayName(doc.brand.name), { ...o, f: nf });
+      while (t.h > logoH - 24 && nf > 0.55) t = textBlock(displayName(doc.brand.name), { ...o, f: (nf -= 0.05) });
+      if (t.h > logoH) overflow.push('ชื่อแบรนด์');
+      const pw = t.width + 56;
+      const ph = t.h + 20;
+      const x = mid ? (W - pw) / 2 : 56;
+      const y = logoY + (mid ? (logoH - ph) / 2 : 0);
+      roundRect(ctx, { x, y, w: pw, h: ph }, ph / 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      t.draw(x + 28, y + 10);
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(region.rect.x - 12, region.rect.y - 12, region.rect.w + 24, region.rect.h + 24);
+    ctx.clip();
+    let y = textY;
+    for (const b of main.blocks) {
+      b.draw(region.rect.x, y);
+      y += b.h + gap;
+    }
+    ctx.restore();
+
+    if (foot) {
+      const line = align === 'center' ? { x: W / 2 - 60, w: 120 } : { x: 64, w: 96 };
+      ctx.fillStyle = readable(doc.brand.accent, behind, 3);
+      ctx.fillRect(line.x, footY - 14, line.w, 5);
+      foot.draw(footRegion.rect.x, footY);
+    }
+    ctx.restore();
+    return { overflow, shrunk };
+  }
 }

@@ -9,8 +9,8 @@ import { loadPostFont, loadStorageImage, pngName, fileBase, saveBlob, toBlob, up
 import { renderPost, type RenderResult } from '@/lib/post-maker/render';
 import { checkRisk, hasPriceTalk, issueKey, missingForApproval } from '@/lib/post-maker/risk';
 import {
-  brandSnapshot, CATEGORIES, emptyDoc, guessCategory, isPostFont, MAX_POINTS, POST_FONTS, POST_SIZES, SIZE_KEYS, TEMPLATES,
-  type Focus, type PostCategory, type PostDoc, type PostFont, type PostSize, type PostTemplate, type StudioDesign
+  brandSnapshot, CATEGORIES, emptyDoc, guessCategory, isPostFont, LOOKS, MAX_POINTS, POST_FONTS, POST_SIZES, SIZE_KEYS, TEMPLATES,
+  type Focus, type PostCategory, type PostDoc, type PostFont, type PostLook, type PostSize, type PostTemplate, type StudioDesign
 } from '@/lib/post-maker/types';
 import type { StudioClient } from '@/types/database';
 
@@ -328,6 +328,16 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
             </div>
           </div>
 
+          <div>
+            <span className="field-label">ดีไซน์</span>
+            <div className="flex gap-2 flex-wrap">
+              {(Object.keys(LOOKS) as PostLook[]).map((l) => (
+                <button key={l} type="button" aria-pressed={(doc.look ?? 'classic') === l} className={(doc.look ?? 'classic') === l ? 'btn-primary' : 'btn-secondary'} onClick={() => patchDoc({ look: l })}>
+                  {LOOKS[l]}
+                </button>
+              ))}
+            </div>
+          </div>
           <label>
             <span className="field-label">ชื่องาน (ใช้เป็นชื่อไฟล์)</span>
             <input value={work.title} maxLength={200} placeholder="เว้นว่างได้ ระบบใช้พาดหัวแทน" onChange={(e) => patch({ title: e.target.value })} />
@@ -411,6 +421,10 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
           <label>
             <span className="field-label">CTA</span>
             <input value={doc.cta} maxLength={100} placeholder="เช่น ทักแชทสั่งซื้อ" onChange={(e) => patchDoc({ cta: e.target.value })} />
+          </label>
+          <label>
+            <span className="field-label">ชื่อแบรนด์บนภาพนี้ (ใช้เมื่อไม่มีโลโก้หรือช่องทางติดต่อ)</span>
+            <input value={doc.brand.name} maxLength={200} onChange={(e) => patchBrand({ name: e.target.value })} />
           </label>
           <label>
             <span className="field-label">ช่องทางติดต่อบนภาพนี้</span>
