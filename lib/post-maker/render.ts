@@ -601,8 +601,8 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     const footY = bottom - (foot?.h ?? 0);
 
     const logoH = side ? 128 : 132;
-    const logoY = poster ? (story ? 262 : 48) : arch && !side ? arch.y + arch.h - logoH / 2 : story ? 270 : 60;
-    const top = poster && photo ? (story ? 640 : size === 'square' ? 300 : 420) : logoY + logoH + 24;
+    let logoY = poster ? (story ? 262 : 48) : arch && !side ? arch.y + arch.h - logoH / 2 : story ? 270 : 60;
+    let top = poster && photo ? (story ? 640 : size === 'square' ? 300 : 420) : logoY + logoH + 24;
     const textBottom = footY - 34;
     const region: Region = { name: 'เนื้อหาหลัก', rect: { x: 64, y: top, w: side ? 500 : W - 128, h: textBottom - top }, blocks: keys, bg: behind, align };
     const gap = 20;
@@ -612,7 +612,21 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     };
     let f = 1;
     let main = build(f);
-    while (main.h > region.rect.h && f > 0.5) main = build((f -= 0.04));
+    const fit = () => {
+      f = 1;
+      main = build(f);
+      while (main.h > region.rect.h && f > 0.5) main = build((f -= 0.04));
+    };
+    fit();
+    // A lot of text: give it room from the picture before the letters get small.
+    while (arch && !side && f < 0.86 && arch.h - 40 >= arch.w / 2 + 10) {
+      arch.h -= 40;
+      logoY -= 40;
+      top -= 40;
+      region.rect.y = top;
+      region.rect.h = textBottom - top;
+      fit();
+    }
     // Little text: let it grow, so a headline on its own still fills the post.
     if (f === 1) {
       for (let g = 1.05; g <= 1.4; g += 0.05) {

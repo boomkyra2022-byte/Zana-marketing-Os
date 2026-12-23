@@ -25,6 +25,7 @@ export const CATEGORIES = { kids_perfume: 'น้ำหอมเด็ก', teet
 export type PostCategory = keyof typeof CATEGORIES;
 
 export const POST_FONTS = {
+  Sarabun: { label: 'Sarabun (ทางการ อ่านง่าย)', regular: 'Sarabun-Regular', bold: 'Sarabun-Bold' },
   Kanit: { label: 'Kanit (หนา ทันสมัย)', regular: 'Kanit-Regular', bold: 'Kanit-Bold' },
   Prompt: { label: 'Prompt (เรียบ อ่านง่าย)', regular: 'Prompt-Regular', bold: 'Prompt-Bold' },
   Mitr: { label: 'Mitr (มน เป็นกันเอง)', regular: 'Mitr-Regular', bold: 'Mitr-SemiBold' },
@@ -105,6 +106,9 @@ export interface StudioDesign {
   created_at: string;
   updated_at: string;
 }
+
+// What the lists need. The content of a post is loaded when it is opened.
+export type DesignMeta = Pick<StudioDesign, 'id' | 'client_id' | 'title' | 'template' | 'status' | 'updated_at'>;
 
 export interface BrandSource {
   name: string;

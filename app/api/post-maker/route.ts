@@ -56,11 +56,21 @@ async function authorize() {
   return { supabase, user };
 }
 
-// Short-lived signed URL for one image (viewers may look at posts too).
+// ?design= one saved post, ?sign= short-lived signed URL for one image
+// (viewers may look at posts too).
 export async function GET(request: Request) {
   const { supabase, user } = await session();
   if (!user) return fail('กรุณาเข้าสู่ระบบ', 401);
-  const path = imagePathSchema.safeParse(new URL(request.url).searchParams.get('sign'));
+  const params = new URL(request.url).searchParams;
+  if (params.has('design')) {
+    const id = uuid.safeParse(params.get('design'));
+    if (!id.success) return fail('ไม่พบงานนี้', 400);
+    const { data, error } = await supabase.from('studio_designs').select('*').eq('id', id.data).maybeSingle();
+    if (error) return dbFail(error.message);
+    if (!data) return fail('ไม่พบงานนี้ อาจถูกลบไปแล้ว', 404);
+    return NextResponse.json({ design: data });
+  }
+  const path = imagePathSchema.safeParse(params.get('sign'));
   if (!path.success) return fail('ที่อยู่ไฟล์ไม่ถูกต้อง', 400);
   const { data, error } = await supabase.storage.from(POST_BUCKET).createSignedUrl(path.data, 600);
   if (error) return dbFail(error.message);

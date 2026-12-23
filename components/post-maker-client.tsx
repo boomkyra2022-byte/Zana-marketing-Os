@@ -4,13 +4,14 @@
 // The three canvases below are the real export files (1080px wide), scaled
 // down with CSS, so the download is always exactly what the preview shows.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import ClientBoard from '@/components/client-board';
 import BrandKitForm, { StoragePreview } from '@/components/brand-kit-form';
 import { loadPostFont, loadStorageImage, pngName, fileBase, saveBlob, toBlob, uploadImage, zipCanvases } from '@/lib/post-maker/browser';
 import { renderPost, type RenderResult } from '@/lib/post-maker/render';
 import { checkRisk, hasPriceTalk, issueKey, missingForApproval } from '@/lib/post-maker/risk';
 import {
   brandSnapshot, CATEGORIES, emptyDoc, guessCategory, isPostFont, LOOKS, MAX_POINTS, POST_FONTS, POST_SIZES, SIZE_KEYS, TEMPLATES,
-  type Focus, type PostCategory, type PostDoc, type PostFont, type PostLook, type PostSize, type PostTemplate, type StudioDesign
+  type DesignMeta, type Focus, type PostCategory, type PostDoc, type PostFont, type PostLook, type PostSize, type PostTemplate, type StudioDesign
 } from '@/lib/post-maker/types';
 import type { StudioClient } from '@/types/database';
 
@@ -33,12 +34,13 @@ const newWork = (c: StudioClient): Work => ({ row: null, title: '', template: 'p
 const fromRow = (row: StudioDesign): Work => ({ row, title: row.title, template: row.template, category: row.category, doc: row.content });
 const keyOf = (w: Work) => JSON.stringify([w.template, w.category, w.doc]);
 
-export default function PostMakerClient({ initialClients, initialDesigns, canWrite }: { initialClients: StudioClient[]; initialDesigns: StudioDesign[]; canWrite: boolean }) {
+export default function PostMakerClient({ initialClients, initialDesigns, canWrite }: { initialClients: StudioClient[]; initialDesigns: DesignMeta[]; canWrite: boolean }) {
   const [clients, setClients] = useState(initialClients);
   const [designs, setDesigns] = useState(initialDesigns);
   const [clientId, setClientId] = useState(initialClients[0]?.id ?? '');
   const [work, setWork] = useState<Work | null>(initialClients[0] ? newWork(initialClients[0]) : null);
   const [savedKey, setSavedKey] = useState(() => (initialClients[0] ? keyOf(newWork(initialClients[0])) : ''));
+  const [kitVersion, setKitVersion] = useState(0); // remounts the kit form after an import
   const [size, setSize] = useState<PostSize>('square');
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState('');
@@ -118,11 +120,20 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
     setMsg(m);
     window.setTimeout(() => setMsg(''), 3000);
   }
+  function openClient(c: StudioClient) {
+    if (c.id === clientId || !okToLeave()) return;
+    setClientId(c.id);
+    load(newWork(c));
+  }
   function switchBrand(id: string) {
     const c = clients.find((x) => x.id === id);
-    if (!c || !okToLeave()) return;
-    setClientId(id);
-    load(newWork(c));
+    if (c) openClient(c);
+  }
+  function mergeClients(list: StudioClient[]) {
+    setClients((cs) => [...cs.filter((x) => !list.some((c) => c.id === x.id)), ...list].sort((a, b) => a.name.localeCompare(b.name, 'th')));
+    // A post that was never saved follows the Brand Card; saved ones keep their own copy.
+    const mine = list.find((c) => c.id === clientId);
+    if (mine) setWork((w) => (w && !w.row ? { ...w, doc: { ...w.doc, brand: brandSnapshot(mine) } } : w));
   }
   const patch = (p: Partial<Work>) => setWork((w) => (w ? { ...w, ...p } : w));
   // Typing a price or offer into any text box also needs a fresh confirmation.
@@ -187,13 +198,17 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
     keep(design);
     setWork((cur) => (cur ? { ...cur, row: design } : cur));
   });
-  const duplicate = (d: StudioDesign) => okToLeave() && run('dup', async () => {
+  const open = (d: DesignMeta) => okToLeave() && run('open', async (still) => {
+    const { design } = await api<{ design: StudioDesign }>('GET', undefined, `?design=${d.id}`);
+    if (still()) load(fromRow(design));
+  });
+  const duplicate = (d: DesignMeta) => okToLeave() && run('dup', async () => {
     const { design } = await api<{ design: StudioDesign }>('POST', { action: 'duplicate', id: d.id });
     keep(design);
     load(fromRow(design));
     flash('ทำสำเนาแล้ว ราคา/โปรถูกล้าง ให้กรอกใหม่');
   });
-  const remove = (d: StudioDesign) => window.confirm(`ลบงาน "${d.title}" ถาวรไหม?`) && run('del', async () => {
+  const remove = (d: DesignMeta) => window.confirm(`ลบงาน "${d.title}" ถาวรไหม?`) && run('del', async () => {
     await api('DELETE', undefined, `?id=${d.id}`);
     setDesigns((ds) => ds.filter((x) => x.id !== d.id));
     if (work?.row?.id === d.id && client) load(newWork(client));
@@ -219,7 +234,21 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
     saveBlob(await zipCanvases(name, list), `${fileBase(name)}.zip`);
   });
 
-  if (!client || !work) return <div className="card p-8 text-center text-[var(--text-muted)]">ยังไม่มี Brand Card เพิ่มลูกค้าที่หน้า Content Studio ก่อน</div>;
+  const board = (
+    <ClientBoard
+      clients={clients}
+      designs={designs}
+      currentId={clientId}
+      canWrite={canWrite}
+      locked={!!busy}
+      onOpen={openClient}
+      onChanged={(list) => {
+        mergeClients(list);
+        setKitVersion((v) => v + 1);
+      }}
+    />
+  );
+  if (!client || !work) return board;
 
   const { doc, template } = work;
   const mine = designs.filter((d) => d.client_id === clientId);
@@ -244,6 +273,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   return (
     <div className="flex flex-col gap-4">
       {!canWrite && <div className="card p-3 text-sm">บัญชี Viewer: เปิดดูและดาวน์โหลดงานที่อนุมัติแล้วได้ แต่แก้ไขไม่ได้</div>}
+      {board}
 
       <div className="card p-4 flex flex-col gap-3">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -272,13 +302,10 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
           <summary className="cursor-pointer text-sm font-semibold">ชุดแบรนด์: โลโก้ สี ฟอนต์ ช่องทางติดต่อ</summary>
           <div className="pt-3">
             <BrandKitForm
-              key={client.id}
+              key={`${client.id}:${kitVersion}`}
               client={client}
               canWrite={canWrite}
-              onSaved={(c) => {
-                setClients((cs) => cs.map((x) => (x.id === c.id ? c : x)));
-                if (!work.row && c.id === clientId) patchDoc({ brand: brandSnapshot(c) });
-              }}
+              onSaved={(c) => mergeClients([c])}
             />
           </div>
         </details>
@@ -287,7 +314,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
           <ul className="pt-2 flex flex-col gap-1 max-h-64 overflow-y-auto">
             {mine.map((d) => (
               <li key={d.id} className={`flex items-center gap-2 flex-wrap rounded-lg px-2 py-1 ${d.id === work.row?.id ? 'bg-[var(--accent-terracotta-tint)]' : ''}`}>
-                <button type="button" disabled={!!busy} className="text-left flex-1 min-w-[10rem] truncate py-1" onClick={() => okToLeave() && load(fromRow(d))}>
+                <button type="button" disabled={!!busy} className="text-left flex-1 min-w-[10rem] truncate py-1" onClick={() => open(d)}>
                   {d.title} <span className="text-xs text-[var(--text-muted)]">· {TEMPLATES[d.template]}</span>
                 </button>
                 <span className={`text-xs rounded-full px-2 py-0.5 ${d.status === 'approved' ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>{d.status === 'approved' ? 'อนุมัติแล้ว' : 'ร่าง'}</span>

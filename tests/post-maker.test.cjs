@@ -120,3 +120,22 @@ test('balanced headline keeps the text and the number of lines', () => {
   assert.equal(b.length, a.length);
   assert.equal(b.join('').replace(/ /g, ''), text.replace(/ /g, ''));
 });
+
+const bj = load('lib/post-maker/brand-json.ts', { './types': types });
+test('Brand Card file: a round trip keeps every field', () => {
+  const c = { name: 'ร้านก.', business: 'ทำเล็บ', offer: 'โปร 1', brand_primary: '#112233', brand_font: 'Sarabun', contact: 'LINE @a' };
+  const logo = 'data:image/png;base64,iVBORw0KGgo=';
+  const item = bj.toFileItem(c, logo);
+  assert.deepEqual(bj.parseBrandFile('\ufeff' + bj.buildBrandFile([item])), [item]);
+  assert.deepEqual(bj.filledCard(item), { business: 'ทำเล็บ', offer: 'โปร 1' });
+});
+test('Brand Card file: wrong or tampered files are refused', () => {
+  const item = bj.toFileItem({ name: 'A' }, null);
+  const raw = (o) => JSON.stringify({ type: 'zana-brand-cards', version: 1, brands: [o] });
+  assert.throws(() => bj.parseBrandFile('{'), /JSON/);
+  assert.throws(() => bj.parseBrandFile('null'), /ไม่ใช่ Brand Card/);
+  assert.throws(() => bj.parseBrandFile('{"name":"A"}'), /ไม่ใช่ Brand Card/);
+  assert.throws(() => bj.parseBrandFile(raw({ ...item, name: ' ' })), /ลำดับที่ 1/);
+  assert.throws(() => bj.parseBrandFile(raw({ ...item, logo: 'data:image/svg+xml;base64,AAAA' })), /logo/);
+  assert.throws(() => bj.parseBrandFile(raw({ ...item, kit: { ...item.kit, primary: 'red' } })), /primary/);
+});
