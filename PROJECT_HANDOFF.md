@@ -66,6 +66,20 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 และ Step 8 "Hook" ใน AI Video Prompt Studio (ประโยคที่เลือกถูกล็อกลง Master Prompt) รายละเอียดไฟล์อยู่ท้าย `TODO.md` หัวข้อ
 "Hook Library" — **ยังไม่ยืนยันว่า build ผ่าน/deploy แล้ว ถามก่อนถ้ายังไม่เคยถาม** (ไม่มี migration/dependency ใหม่)
 
+**งานล่าสุด (2026-12-22): Post Maker เฟส 1** — หน้า `/post-maker` ทำภาพโพสต์ 3 ขนาด (1080×1080, 1080×1350, 1080×1920)
+จาก Brand Card เดิม (`studio_clients`) บน branch `feat/post-maker`
+
+- **ต้องรัน `supabase/migrations/0038_post_maker.sql` ก่อน merge** (เพิ่มคอลัมน์ชุดแบรนด์ใน `studio_clients`, ตาราง `studio_designs`,
+  bucket private `post-maker`) — ยังไม่ได้รันบน production
+- ไฟล์หลัก: `components/post-maker-client.tsx`, `components/brand-kit-form.tsx` (ใช้ในแท็บ Brand Card ของ Content Studio ด้วย),
+  `app/api/post-maker/route.ts`, `lib/post-maker/` (types, risk, render, browser), `prompts/post-maker.ts`, ฟอนต์ใน `public/fonts/post-maker/`
+- ภาพวาดด้วย Canvas ขนาดจริงในเบราว์เซอร์ Preview กับ PNG คือ canvas เดียวกัน; ข้อความ/โลโก้วาดด้วยโค้ด AI เสนอเฉพาะพาดหัว
+- กฎเนื้อหาอยู่ใน `lib/post-maker/risk.ts` ตรวจทั้งหน้าเว็บและฝั่ง server ตอนอนุมัติ; ดาวน์โหลดได้หลังอนุมัติ; แก้เนื้อหาแล้ว trigger ในฐานข้อมูลดึงกลับเป็น draft;
+  ผู้อนุมัติ = ทุก role ที่ไม่ใช่ viewer; ช่องโปรใน Brand Card ไม่ถูกส่งให้ AI; ทำสำเนาแล้วราคา/โปรว่าง
+- ทดสอบ: `node --test tests/post-maker.test.cjs` + ทดสอบทั้งหน้าใน Chrome กับ Supabase จำลองในเครื่อง — **ยังไม่ได้ทดสอบกับ Supabase จริง, OpenAI จริง และมือถือจริง**
+- ข้อจำกัด: ลบงานแล้วไฟล์รูปยังอยู่ใน Storage (งานสำเนาอาจใช้รูปเดียวกัน)
+- เฟส 2 (ยังไม่ทำ): Carousel 8 หน้า, Infographic, ตรวจ/รีเมกโพสต์เก่า, Export PPTX
+
 ## 4. รายการที่ต้องเช็ค/ทำต่อ (pending)
 
 0. **[ใหม่] ยืนยัน AI Video Prompt Studio P0** ว่า build/migration 0023/deploy สำเร็จ และเข้าหน้า
@@ -102,6 +116,8 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 
 ## 6. Migration ล่าสุดที่มีอยู่
 
-`0001` ถึง `0023` (`0023_video_prompt_studio.sql` เป็นล่าสุด — ยังไม่ยืนยันว่ารันใน Supabase
+ล่าสุดคือ `0038_post_maker.sql` (Post Maker — ยังไม่ได้รันบน production) เลขก่อนหน้าคือ `0037_style_library_j.sql`
+
+บันทึกเดิม: `0001` ถึง `0023` (`0023_video_prompt_studio.sql` เป็นล่าสุด — ยังไม่ยืนยันว่ารันใน Supabase
 SQL Editor แล้วหรือยัง) — ทุกไฟล์อยู่ใน `supabase/migrations/` รันผ่าน Supabase SQL Editor
 ด้วยตัวเองทั้งหมดตามลำดับเลข

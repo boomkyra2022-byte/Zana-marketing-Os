@@ -55,6 +55,8 @@ export const NAV_GROUPS: NavGroup[] = [
       // Content Studio (2026-11-18) — JANGZANA per-client Brand Card + content
       // library (migration 0032). Separate from Content Library (ZANA pipeline).
       { href: '/content-studio', label: 'Content Studio (ลูกค้า)' },
+      // Post Maker (migration 0038) — image posts in 3 sizes from the same Brand Card.
+      { href: '/post-maker', label: 'Post Maker (ทำภาพโพสต์)' },
       { href: '/style-library', label: 'Style Library' },
       { href: '/flow-prompt', label: 'Flow Prompt Director' },
       // New, standalone module — spec doc "ZANA AI Video Prompt Studio —
