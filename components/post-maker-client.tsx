@@ -4,14 +4,15 @@
 // The three canvases below are the real export files (1080px wide), scaled
 // down with CSS, so the download is always exactly what the preview shows.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import CarouselFields from '@/components/carousel-fields';
 import ClientBoard from '@/components/client-board';
 import BrandKitForm, { StoragePreview } from '@/components/brand-kit-form';
 import { loadPostFont, loadStorageImage, pngName, fileBase, saveBlob, toBlob, uploadImage, zipCanvases } from '@/lib/post-maker/browser';
-import { renderPost, type RenderResult } from '@/lib/post-maker/render';
+import { renderPost, type PageInfo, type RenderResult } from '@/lib/post-maker/render';
 import { checkRisk, hasPriceTalk, issueKey, missingForApproval } from '@/lib/post-maker/risk';
 import {
-  brandSnapshot, CATEGORIES, emptyDoc, guessCategory, isPostFont, LOOKS, MAX_POINTS, POST_FONTS, POST_SIZES, SIZE_KEYS, TEMPLATES,
-  type DesignMeta, type Focus, type PostCategory, type PostDoc, type PostFont, type PostLook, type PostSize, type PostTemplate, type StudioDesign
+  brandSnapshot, CATEGORIES, docFiles, emptyCarousel, emptyDoc, guessCategory, isPostFont, LOOKS, MAX_POINTS, metaOf, pageName, slideDoc, POST_FONTS, POST_SIZES, SIZE_KEYS, TEMPLATES,
+  type DesignMeta, type Focus, type PostCategory, type PostDoc, type PostFont, type PostLook, type PostSize, type PostTemplate, type Slide, type StudioDesign
 } from '@/lib/post-maker/types';
 import type { StudioClient } from '@/types/database';
 
@@ -32,6 +33,14 @@ async function api<T>(method: string, body?: unknown, query = ''): Promise<T> {
 
 const newWork = (c: StudioClient): Work => ({ row: null, title: '', template: 'promo', category: guessCategory(c), doc: emptyDoc(c) });
 const fromRow = (row: StudioDesign): Work => ({ row, title: row.title, template: row.template, category: row.category, doc: row.content });
+// Everything that gets drawn: three sizes of one post, or every page of a carousel.
+interface Frame { id: string; label: string; size: PostSize; doc: PostDoc; page?: PageInfo }
+function framesOf({ doc }: Work): Frame[] {
+  if (!doc.carousel) return SIZE_KEYS.map((s) => ({ id: s, label: POST_SIZES[s].label, size: s, doc }));
+  const { slides, size, numbered } = doc.carousel;
+  return slides.map((_, i) => ({ id: `p${i}`, label: `หน้า ${i + 1} ${pageName(i, slides.length)}`, size, doc: slideDoc(doc, i), page: { index: i, total: slides.length, numbered } }));
+}
+const hasText = (s: Slide) => !!(s.headline.trim() || s.sub.trim() || s.points.some((p) => p.trim()));
 const keyOf = (w: Work) => JSON.stringify([w.template, w.category, w.doc]);
 
 export default function PostMakerClient({ initialClients, initialDesigns, canWrite }: { initialClients: StudioClient[]; initialDesigns: DesignMeta[]; canWrite: boolean }) {
@@ -47,9 +56,12 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   const [msg, setMsg] = useState('');
   const [ideas, setIdeas] = useState<string[]>([]);
   const [acks, setAcks] = useState<Record<string, boolean>>({});
-  const [rendered, setRendered] = useState<{ key: string; results: Record<PostSize, RenderResult> } | null>(null);
+  const [rendered, setRendered] = useState<{ key: string; results: Record<string, RenderResult> } | null>(null);
   const [renderErr, setRenderErr] = useState('');
-  const canvases = useRef<Partial<Record<PostSize, HTMLCanvasElement | null>>>({});
+  const [page, setPage] = useState(0); // carousel page being edited
+  const [showAll, setShowAll] = useState(false);
+  const canvases = useRef<Record<string, HTMLCanvasElement | null>>({});
+  const drawn = useRef<Record<string, { canvas: HTMLCanvasElement; key: string; result: RenderResult }>>({});
   const sessionRef = useRef(0); // bumps on every open/switch so late replies are ignored
 
   const client = clients.find((c) => c.id === clientId) ?? null;
@@ -58,24 +70,34 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   const approved = work?.row?.status === 'approved' && !dirty;
   const ready = !!rendered && rendered.key === key && !renderErr;
 
-  // ---- draw all three sizes whenever anything changes ----
+  const frames = useMemo(() => (work ? framesOf(work) : []), [work]);
+  const carousel = work?.doc.carousel;
+  const at = carousel ? Math.min(page, carousel.slides.length - 1) : 0;
+  const current = carousel ? `p${at}` : size;
+
+  // ---- draw every frame that changed ----
   useEffect(() => {
     if (!work) return;
     let live = true;
     const timer = window.setTimeout(async () => {
       try {
         const { doc, template, category } = work;
-        const [, photo, logo] = await Promise.all([
-          loadPostFont(doc.brand.font),
-          doc.image_path ? loadStorageImage(doc.image_path) : null,
-          doc.brand.logo_path ? loadStorageImage(doc.brand.logo_path) : null
-        ]);
+        const paths = [...new Set(docFiles(doc))];
+        const [images] = await Promise.all([Promise.all(paths.map(loadStorageImage)), loadPostFont(doc.brand.font)]);
+        const image = (p: string | null) => (p ? images[paths.indexOf(p)] : null);
         if (!live) return;
-        const results = {} as Record<PostSize, RenderResult>;
-        for (const s of SIZE_KEYS) {
-          const ctx = canvases.current[s]?.getContext('2d');
-          if (!ctx) throw new Error('เบราว์เซอร์นี้วาดภาพไม่ได้');
-          results[s] = renderPost(ctx, { doc, template, category, size: s, images: { photo, logo } });
+        const results: Record<string, RenderResult> = {};
+        for (const f of frames) {
+          const canvas = canvases.current[f.id];
+          const ctx = canvas?.getContext('2d');
+          if (!canvas || !ctx) throw new Error('เบราว์เซอร์นี้วาดภาพไม่ได้');
+          const frameKey = JSON.stringify([f.doc, f.size, f.page, template, category]);
+          const old = drawn.current[f.id];
+          if (old?.canvas !== canvas || old.key !== frameKey) {
+            const result = renderPost(ctx, { doc: f.doc, template: f.page ? 'promo' : template, category, size: f.size, images: { photo: image(f.doc.image_path), logo: image(f.doc.brand.logo_path) }, page: f.page });
+            drawn.current[f.id] = { canvas, key: frameKey, result };
+          }
+          results[f.id] = drawn.current[f.id].result;
         }
         setRendered({ key, results });
         setRenderErr('');
@@ -102,14 +124,15 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   const missing = useMemo(() => (work ? missingForApproval(work.doc, work.template) : []), [work]);
   const blocks = issues.filter((i) => i.level === 'block');
   const warns = issues.filter((i) => i.level === 'warn');
-  const overflow = ready ? SIZE_KEYS.flatMap((s) => rendered!.results[s].overflow.map((a) => ({ s, a }))) : [];
-  const shrunk = ready ? rendered!.results[size].shrunk : [];
+  const overflow = ready ? frames.flatMap((f) => (rendered!.results[f.id]?.overflow ?? []).map((a) => ({ id: f.id, label: f.label, a }))) : [];
+  const shrunk = ready ? rendered!.results[current]?.shrunk ?? [] : [];
   const allAcked = warns.every((w) => acks[issueKey(w)]);
   const canApprove = canWrite && !busy && ready && !missing.length && !blocks.length && !overflow.length && allAcked;
 
   function load(w: Work) {
     sessionRef.current++;
     setWork(w);
+    setPage(0);
     setSavedKey(keyOf(w));
     setIdeas([]);
     setAcks(Object.fromEntries((w.row?.acknowledged ?? []).map((k) => [k, true])));
@@ -144,16 +167,37 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   // A new price or offer has to be confirmed again.
   const patchPrice = (p: Partial<Pick<PostDoc, 'price' | 'promo'>>) => patchDoc({ ...p, price_confirmed: false });
   const patchBrand = (p: Partial<PostDoc['brand']>) => setWork((w) => (w ? { ...w, doc: { ...w.doc, brand: { ...w.doc.brand, ...p } } } : w));
+  const patchSlide = (i: number, p: Partial<Slide>) =>
+    setWork((w) => (w?.doc.carousel ? { ...w, doc: { ...w.doc, carousel: { ...w.doc.carousel, slides: w.doc.carousel.slides.map((s, j) => (j === i ? { ...s, ...p } : s)) } } } : w));
+  const patchPhoto = (p: Partial<Pick<PostDoc, 'image_path' | 'image_fit'>>) => (carousel ? patchSlide(at, p) : patchDoc(p));
   const patchFocus = (p: Partial<Focus>, all = false) =>
     setWork((w) => {
       if (!w) return w;
+      if (w.doc.carousel) {
+        const slides = w.doc.carousel.slides.map((s, i) => (i === at ? { ...s, focus: { ...s.focus, ...p } } : s));
+        return { ...w, doc: { ...w.doc, carousel: { ...w.doc.carousel, slides } } };
+      }
       const focus = { ...w.doc.focus };
       for (const s of all ? SIZE_KEYS : [size]) focus[s] = { ...focus[all ? size : s], ...p };
       return { ...w, doc: { ...w.doc, focus } };
     });
 
   function keep(row: StudioDesign) {
-    setDesigns((ds) => [row, ...ds.filter((d) => d.id !== row.id)]);
+    setDesigns((ds) => [metaOf(row), ...ds.filter((d) => d.id !== row.id)]);
+  }
+  function chooseTemplate(t: PostTemplate | 'carousel') {
+    if (!work) return;
+    const { carousel: set, ...rest } = work.doc;
+    if (t === 'carousel') {
+      if (set) return;
+      const first = emptyCarousel();
+      first.slides[0] = { ...first.slides[0], headline: rest.headline, sub: rest.sub, image_path: rest.image_path, image_fit: rest.image_fit, focus: rest.focus.portrait };
+      setPage(0);
+      patch({ template: 'knowledge', doc: { ...rest, look: rest.look === 'frame' ? 'frame' : 'poster', carousel: first } });
+      return;
+    }
+    if (set?.slides.some(hasText) && !window.confirm('เปลี่ยนเป็นโพสต์หน้าเดียว ข้อความในหน้าอื่นของ Carousel จะหายไป เปลี่ยนเลยไหม?')) return;
+    patch({ template: t, doc: set ? { ...rest, headline: set.slides[0].headline, sub: set.slides[0].sub, image_path: set.slides[0].image_path } : rest });
   }
   async function run(name: string, job: (still: () => boolean) => Promise<void>) {
     const at = sessionRef.current;
@@ -169,7 +213,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   }
 
   async function persist(w: Work): Promise<StudioDesign> {
-    const title = w.title.trim() || w.doc.headline.trim().slice(0, 80) || TEMPLATES[w.template];
+    const title = w.title.trim() || (w.doc.carousel?.slides[0] ?? w.doc).headline.trim().slice(0, 80) || (w.doc.carousel ? 'Carousel' : TEMPLATES[w.template]);
     const body = { title, template: w.template, category: w.category, content: w.doc };
     const { design } = w.row
       ? await api<{ design: StudioDesign }>('PATCH', { action: 'save', id: w.row.id, updated_at: w.row.updated_at, ...body })
@@ -215,7 +259,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
   });
   const pickPhoto = (file: File | undefined) => file && run('photo', async (still) => {
     const path = await uploadImage(clientId, file);
-    if (still()) patchDoc({ image_path: path });
+    if (still()) patchPhoto({ image_path: path });
   });
   const askAI = () => run('ai', async (still) => {
     if (!work) return;
@@ -223,15 +267,27 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
     const { headlines } = await api<{ headlines: string[] }>('POST', { action: 'headlines', client_id: clientId, template: work.template, category: work.category, content: work.doc });
     if (still()) setIdeas(headlines);
   });
-  const downloadOne = (s: PostSize) => run('dl', async () => {
-    const c = canvases.current[s];
-    if (c && work) saveBlob(await toBlob(c), pngName(work.title || client?.name || 'post', s));
+  const draftSet = (topic: string, facts: string) => {
+    if (!carousel || (carousel.slides.some(hasText) && !window.confirm('ข้อความเดิมทุกหน้าจะถูกแทนที่ รูปยังอยู่ ร่างใหม่เลยไหม?'))) return;
+    return run('draft', async (still) => {
+      const res = await api<{ slides: Pick<Slide, 'headline' | 'sub' | 'points'>[]; cta: string; dropped: number }>('POST', { action: 'carousel', client_id: clientId, category: work!.category, pages: carousel.slides.length, topic, facts });
+      if (!still()) return;
+      setWork((w) => (w?.doc.carousel ? { ...w, doc: { ...w.doc, price_confirmed: false, cta: res.cta || w.doc.cta, carousel: { ...w.doc.carousel, slides: w.doc.carousel.slides.map((s, i) => ({ ...s, ...res.slides[i] })) } } } : w));
+      setPage(0);
+      flash(res.dropped ? `ร่างแล้ว ตัดออก ${res.dropped} บรรทัดที่มีตัวเลขหรือคำเคลมที่คุณไม่ได้กรอก อ่านทวนทุกหน้าก่อนอนุมัติ` : 'ร่างแล้ว อ่านทวนทุกหน้าก่อนอนุมัติ');
+    });
+  };
+  // Carousel pages are numbered so they sort in posting order.
+  const fileName = (f: Frame) => (f.page ? `${String(f.page.index + 1).padStart(2, '0')}_` : '') + pngName(work?.title || client?.name || 'post', f.size);
+  const downloadOne = () => run('dl', async () => {
+    const f = frames.find((x) => x.id === current);
+    const c = canvases.current[current];
+    if (c && f) saveBlob(await toBlob(c), fileName(f));
   });
   const downloadAll = () => run('dl', async () => {
     if (!work) return;
-    const list = SIZE_KEYS.map((s) => [s, canvases.current[s]] as const).filter((x): x is [PostSize, HTMLCanvasElement] => !!x[1]);
-    const name = work.title || client?.name || 'post';
-    saveBlob(await zipCanvases(name, list), `${fileBase(name)}.zip`);
+    const list = frames.map((f) => [fileName(f), canvases.current[f.id]] as const).filter((x): x is [string, HTMLCanvasElement] => !!x[1]);
+    saveBlob(await zipCanvases(list), `${fileBase(work.title || client?.name || 'post')}.zip`);
   });
 
   const board = (
@@ -252,7 +308,8 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
 
   const { doc, template } = work;
   const mine = designs.filter((d) => d.client_id === clientId);
-  const focus = doc.focus[size];
+  const photo = carousel ? carousel.slides[at] : { image_path: doc.image_path, image_fit: doc.image_fit, focus: doc.focus[size] };
+  const focus = photo.focus;
   const canDownload = approved && ready && !overflow.length && !busy;
   const priceTalk = template === 'promo' ? !!(doc.price.trim() || doc.promo.trim()) || hasPriceTalk([doc.headline, doc.sub, ...doc.points, doc.cta].join('\n')) : missing.some((m) => m.includes('ราคา')) || doc.price_confirmed;
   const slider = (label: string, value: number, min: number, max: number, onChange: (v: number) => void) => (
@@ -315,7 +372,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
             {mine.map((d) => (
               <li key={d.id} className={`flex items-center gap-2 flex-wrap rounded-lg px-2 py-1 ${d.id === work.row?.id ? 'bg-[var(--accent-terracotta-tint)]' : ''}`}>
                 <button type="button" disabled={!!busy} className="text-left flex-1 min-w-[10rem] truncate py-1" onClick={() => open(d)}>
-                  {d.title} <span className="text-xs text-[var(--text-muted)]">· {TEMPLATES[d.template]}</span>
+                  {d.title} <span className="text-xs text-[var(--text-muted)]">· {d.kind ? 'Carousel' : TEMPLATES[d.template]}</span>
                 </button>
                 <span className={`text-xs rounded-full px-2 py-0.5 ${d.status === 'approved' ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>{d.status === 'approved' ? 'อนุมัติแล้ว' : 'ร่าง'}</span>
                 {canWrite && (
@@ -348,17 +405,20 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
             <span className="field-label">2. เทมเพลต</span>
             <div className="flex gap-2 flex-wrap">
               {(Object.keys(TEMPLATES) as PostTemplate[]).map((t) => (
-                <button key={t} type="button" aria-pressed={template === t} className={template === t ? 'btn-primary' : 'btn-secondary'} onClick={() => patch({ template: t })}>
+                <button key={t} type="button" aria-pressed={!carousel && template === t} className={!carousel && template === t ? 'btn-primary' : 'btn-secondary'} onClick={() => chooseTemplate(t)}>
                   {TEMPLATES[t]}
                 </button>
               ))}
+              <button type="button" aria-pressed={!!carousel} className={carousel ? 'btn-primary' : 'btn-secondary'} onClick={() => chooseTemplate('carousel')}>
+                Carousel หลายหน้า
+              </button>
             </div>
           </div>
 
           <div>
             <span className="field-label">ดีไซน์</span>
             <div className="flex gap-2 flex-wrap">
-              {(Object.keys(LOOKS) as PostLook[]).map((l) => (
+              {(Object.keys(LOOKS) as PostLook[]).filter((l) => !carousel || l !== 'classic').map((l) => (
                 <button key={l} type="button" aria-pressed={(doc.look ?? 'classic') === l} className={(doc.look ?? 'classic') === l ? 'btn-primary' : 'btn-secondary'} onClick={() => patchDoc({ look: l })}>
                   {LOOKS[l]}
                 </button>
@@ -370,6 +430,10 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
             <input value={work.title} maxLength={200} placeholder="เว้นว่างได้ ระบบใช้พาดหัวแทน" onChange={(e) => patch({ title: e.target.value })} />
           </label>
 
+          {carousel ? (
+            <CarouselFields key={clientId} doc={doc} page={at} drafting={busy === 'draft'} onPage={setPage} onChange={patchDoc} onDraft={draftSet} />
+          ) : (
+          <>
           <div className="flex flex-col gap-2">
             <label>
               <span className="field-label">3. พาดหัว</span>
@@ -426,7 +490,10 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
             </div>
           )}
 
-          {template === 'promo' && (
+          </>
+          )}
+
+          {(template === 'promo' || (carousel && at === carousel.slides.length - 1)) && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label>
                 <span className="field-label">ราคา (กรอกเองทุกครั้ง)</span>
@@ -446,7 +513,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
           )}
 
           <label>
-            <span className="field-label">CTA</span>
+            <span className="field-label">CTA{carousel ? ' (อยู่หน้าสุดท้าย)' : ''}</span>
             <input value={doc.cta} maxLength={100} placeholder="เช่น ทักแชทสั่งซื้อ" onChange={(e) => patchDoc({ cta: e.target.value })} />
           </label>
           <label>
@@ -460,7 +527,7 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
 
           <div className="flex flex-col gap-2">
             <label>
-              <span className="field-label">รูปสินค้า / รูปประกอบ</span>
+              <span className="field-label">{carousel ? `รูปของหน้า ${at + 1}` : 'รูปสินค้า / รูปประกอบ'}</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
@@ -471,12 +538,17 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
               />
             </label>
             {busy === 'photo' && <p className="text-sm">กำลังอัปโหลดรูป…</p>}
-            {doc.image_path && (
+            {carousel && at > 0 && !photo.image_path && carousel.slides[0].image_path && (
+              <button type="button" className="text-sm underline self-start py-1" onClick={() => patchPhoto({ image_path: carousel.slides[0].image_path })}>
+                ใช้รูปเดียวกับหน้าปก
+              </button>
+            )}
+            {photo.image_path && (
               <div className="flex gap-3 flex-wrap items-start">
-                <StoragePreview path={doc.image_path} alt="รูปในโพสต์" className="h-20 rounded-lg" />
+                <StoragePreview path={photo.image_path} alt="รูปในโพสต์" className="h-20 rounded-lg" />
                 <div className="flex-1 min-w-[14rem] flex flex-col gap-2">
-                  <div className="text-sm font-semibold">ตำแหน่งรูป: {POST_SIZES[size].label}</div>
-                  <select aria-label="วิธีวางรูป" value={doc.image_fit} onChange={(e) => patchDoc({ image_fit: e.target.value as PostDoc['image_fit'] })}>
+                  <div className="text-sm font-semibold">ตำแหน่งรูป: {carousel ? `หน้า ${at + 1}` : POST_SIZES[size].label}</div>
+                  <select aria-label="วิธีวางรูป" value={photo.image_fit} onChange={(e) => patchPhoto({ image_fit: e.target.value as PostDoc['image_fit'] })}>
                     <option value="cover">เต็มกรอบ (ตัดขอบส่วนเกิน)</option>
                     <option value="contain">เห็นทั้งรูป</option>
                   </select>
@@ -484,10 +556,12 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
                   {slider('บน–ล่าง', focus.y, 0, 1, (y) => patchFocus({ y }))}
                   {slider('ซูม', focus.zoom, 1, 3, (zoom) => patchFocus({ zoom }))}
                   <div className="flex gap-3 text-sm">
-                    <button type="button" className="underline py-1" onClick={() => patchFocus({}, true)}>
-                      ใช้ตำแหน่งนี้ทุกขนาด
-                    </button>
-                    <button type="button" className="underline py-1" onClick={() => patchDoc({ image_path: null })}>
+                    {!carousel && (
+                      <button type="button" className="underline py-1" onClick={() => patchFocus({}, true)}>
+                        ใช้ตำแหน่งนี้ทุกขนาด
+                      </button>
+                    )}
+                    <button type="button" className="underline py-1" onClick={() => patchPhoto({ image_path: null })}>
                       เอารูปออก
                     </button>
                   </div>
@@ -528,37 +602,53 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
 
         <div className="flex flex-col gap-4 lg:sticky lg:top-4 min-w-0">
           <div className="card p-4 flex flex-col gap-3">
-            <div className="flex gap-1" role="tablist" aria-label="ขนาดภาพ">
-              {SIZE_KEYS.map((s) => (
-                <button key={s} type="button" role="tab" aria-selected={size === s} onClick={() => setSize(s)} className={`flex-1 rounded-lg px-2 py-2 text-sm ${size === s ? 'bg-[var(--accent-terracotta-tint)] font-semibold' : ''}`}>
-                  {POST_SIZES[s].label}
-                  {overflow.some((o) => o.s === s) && <span className="text-red-700"> · ล้น</span>}
+            <div className="flex gap-1 flex-wrap" role="tablist" aria-label={carousel ? 'หน้า' : 'ขนาดภาพ'}>
+              {frames.map((f, i) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={current === f.id}
+                  aria-label={f.label}
+                  onClick={() => (carousel ? setPage(i) : setSize(f.size))}
+                  className={`flex-1 rounded-lg px-2 py-2 text-sm ${current === f.id ? 'bg-[var(--accent-terracotta-tint)] font-semibold' : ''}`}
+                >
+                  {carousel ? i + 1 : f.label}
+                  {overflow.some((o) => o.id === f.id) && <span className="text-red-700"> · ล้น</span>}
                 </button>
               ))}
             </div>
-            {SIZE_KEYS.map((s) => (
-              <canvas
-                key={s}
-                ref={(el) => {
-                  canvases.current[s] = el;
-                }}
-                data-size={s}
-                width={POST_SIZES[s].w}
-                height={POST_SIZES[s].h}
-                role="img"
-                aria-label={`ตัวอย่างภาพ ${POST_SIZES[s].label}`}
-                className="rounded-lg border border-[var(--border)] mx-auto"
-                style={{ display: s === size ? 'block' : 'none', maxWidth: '100%', maxHeight: '70vh', width: 'auto', height: 'auto' }}
-              />
-            ))}
+            {carousel && (
+              <button type="button" className="text-sm underline self-start py-1" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? 'ดูทีละหน้า' : 'ดูทั้งชุดพร้อมกัน'}
+              </button>
+            )}
+            <div className={carousel && showAll ? 'grid grid-cols-3 gap-2' : ''}>
+              {frames.map((f, i) => (
+                <canvas
+                  key={`${f.id}-${f.size}`} // a new size is a new canvas: resizing one would blank it
+                  ref={(el) => {
+                    canvases.current[f.id] = el;
+                  }}
+                  data-size={f.id}
+                  width={POST_SIZES[f.size].w}
+                  height={POST_SIZES[f.size].h}
+                  role="img"
+                  aria-label={`ตัวอย่างภาพ ${f.label}`}
+                  onClick={() => carousel && setPage(i)}
+                  className={`rounded-lg border mx-auto ${carousel && showAll && f.id === current ? 'border-[var(--accent-terracotta)]' : 'border-[var(--border)]'}`}
+                  style={{ display: (carousel && showAll) || f.id === current ? 'block' : 'none', maxWidth: '100%', maxHeight: '70vh', width: 'auto', height: 'auto' }}
+                />
+              ))}
+            </div>
             {renderErr && <p className="text-sm text-red-700">สร้างตัวอย่างไม่ได้: {renderErr}</p>}
             {!ready && !renderErr && <p className="text-sm text-[var(--text-muted)]">กำลังวาดภาพ…</p>}
             {overflow.map((o) => (
-              <p key={o.s + o.a} className="text-sm text-red-700">
-                {POST_SIZES[o.s].label}: ข้อความส่วน “{o.a}” ยาวเกินพื้นที่ ย่อข้อความหรือลดขนาดฟอนต์
+              <p key={o.id + o.a} className="text-sm text-red-700">
+                {o.label}: ข้อความส่วน “{o.a}” ยาวเกินพื้นที่ ย่อข้อความหรือลดขนาดฟอนต์
               </p>
             ))}
-            {shrunk.length > 0 && <p className="text-xs text-[var(--text-muted)]">ขนาดนี้ย่อตัวอักษรส่วน “{shrunk.join(', ')}” ให้พอดีพื้นที่แล้ว</p>}
+            {shrunk.length > 0 && <p className="text-xs text-[var(--text-muted)]">{carousel ? 'หน้า' : 'ขนาด'}นี้ย่อตัวอักษรส่วน “{shrunk.join(', ')}” ให้พอดีพื้นที่แล้ว</p>}
           </div>
 
           <div className="card p-4 flex flex-col gap-3">
@@ -604,11 +694,11 @@ export default function PostMakerClient({ initialClients, initialDesigns, canWri
               </div>
             )}
             <div className="flex gap-2 flex-wrap">
-              <button type="button" className="btn-success disabled:opacity-50" disabled={!canDownload} onClick={() => downloadOne(size)}>
-                ดาวน์โหลด PNG ขนาดนี้
+              <button type="button" className="btn-success disabled:opacity-50" disabled={!canDownload} onClick={downloadOne}>
+                ดาวน์โหลด PNG {carousel ? 'หน้านี้' : 'ขนาดนี้'}
               </button>
               <button type="button" className="btn-secondary disabled:opacity-50" disabled={!canDownload} onClick={downloadAll}>
-                ดาวน์โหลด ZIP 3 ขนาด
+                ดาวน์โหลด ZIP {carousel ? `${frames.length} หน้า` : '3 ขนาด'}
               </button>
             </div>
             {!approved && <p className="text-xs text-[var(--text-muted)]">{work.row?.status === 'approved' ? 'แก้ไขหลังอนุมัติ ต้องอนุมัติใหม่ก่อนดาวน์โหลด' : 'ดาวน์โหลดได้หลังอนุมัติ'}</p>}

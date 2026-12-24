@@ -106,9 +106,9 @@ export function saveBlob(blob: Blob, name: string) {
 export const fileBase = (title: string) => title.trim().replace(/[\\/:*?"<>|\s]+/g, '-').slice(0, 60) || 'post';
 export const pngName = (title: string, size: PostSize) => `${fileBase(title)}_${POST_SIZES[size].w}x${POST_SIZES[size].h}.png`;
 
-export async function zipCanvases(title: string, canvases: [PostSize, HTMLCanvasElement][]): Promise<Blob> {
+export async function zipCanvases(canvases: [string, HTMLCanvasElement][]): Promise<Blob> {
   const files: Record<string, Uint8Array> = {};
-  for (const [size, canvas] of canvases) files[pngName(title, size)] = new Uint8Array(await (await toBlob(canvas)).arrayBuffer());
+  for (const [name, canvas] of canvases) files[name] = new Uint8Array(await (await toBlob(canvas)).arrayBuffer());
   // PNG is already compressed: level 0 just packs the files.
   return new Blob([zipSync(files, { level: 0 }) as BlobPart], { type: 'application/zip' });
 }

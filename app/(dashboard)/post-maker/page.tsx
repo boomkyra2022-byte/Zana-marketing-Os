@@ -10,15 +10,15 @@ const PAGE = 1000; // PostgREST returns at most 1000 rows per request
 async function loadDesigns(supabase: ReturnType<typeof createClient>) {
   const data: DesignMeta[] = [];
   for (let from = 0; from < PAGE * 10; from += PAGE) {
-    const res = await supabase.from('studio_designs').select('id,client_id,title,template,status,updated_at').order('updated_at', { ascending: false }).order('id').range(from, from + PAGE - 1);
+    const res = await supabase.from('studio_designs').select('id,client_id,title,template,status,updated_at,kind:content->carousel->>size').order('updated_at', { ascending: false }).order('id').range(from, from + PAGE - 1);
     if (res.error) return { data, error: res.error };
-    data.push(...((res.data ?? []) as DesignMeta[]));
+    data.push(...((res.data ?? []) as unknown as DesignMeta[]));
     if ((res.data ?? []).length < PAGE) break;
   }
   return { data, error: null };
 }
 
-// Post Maker (migration 0038) — image posts in 3 sizes from the Content Studio Brand Card.
+// Post Maker (migration 0038) — image posts in 3 sizes and carousels from the Content Studio Brand Card.
 export default async function PostMakerPage() {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();

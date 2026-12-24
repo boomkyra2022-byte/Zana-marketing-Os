@@ -139,3 +139,53 @@ test('Brand Card file: wrong or tampered files are refused', () => {
   assert.throws(() => bj.parseBrandFile(raw({ ...item, logo: 'data:image/svg+xml;base64,AAAA' })), /logo/);
   assert.throws(() => bj.parseBrandFile(raw({ ...item, kit: { ...item.kit, primary: 'red' } })), /primary/);
 });
+
+// ---- carousel ----
+const u1 = '11111111-1111-4111-8111-111111111111';
+const c1 = '22222222-2222-4222-8222-222222222222';
+const set = (heads, p = {}) => doc({ headline: '', ...p, carousel: { ...types.emptyCarousel(heads.length), slides: heads.map((headline) => ({ ...types.emptySlide(), headline })) } });
+test('carousel: saved shape, page limits and page files', () => {
+  assert.equal(types.emptyCarousel().slides.length, 8);
+  const d = set(['ก', 'ข', 'ค']);
+  d.carousel.slides[1].image_path = `${u1}/${c1}/${u1}.png`;
+  assert.deepEqual(types.docSchema.parse(d).carousel, d.carousel);
+  assert.deepEqual(types.docFiles(d), [`${u1}/${c1}/${u1}.png`]);
+  assert.ok(!types.docSchema.safeParse(set(['ก', 'ข'])).success);
+  assert.ok(!types.docSchema.safeParse(set(Array(11).fill('ก'))).success);
+});
+test('carousel: price, promo and CTA are drawn on the last page only', () => {
+  const d = set(['ก', 'ข', 'ค'], { price: '199 บาท', promo: 'โปร', cta: 'ทักแชท', look: 'classic' });
+  const pages = [0, 1, 2].map((i) => types.slideDoc(d, i));
+  assert.deepEqual(pages.map((p) => p.price + p.promo + p.cta), ['', '', '199 บาทโปรทักแชท']);
+  assert.deepEqual(pages.map((p) => p.headline), ['ก', 'ข', 'ค']);
+  assert.equal(pages[0].look, 'poster');
+});
+test('carousel: every page is checked before approval', () => {
+  assert.deepEqual(risk.missingForApproval(set(['ก', 'ข', 'ค']), 'knowledge'), []);
+  assert.match(risk.missingForApproval(set(['ก', '', '']), 'knowledge')[0], /หน้า 2, 3/);
+  assert.equal(risk.missingForApproval(set(['ก', 'ลด 50%', 'ค']), 'knowledge').length, 1);
+  const bad = set(['ก', 'ข', 'ค']);
+  bad.carousel.slides[1].points = ['อ่อนโยนแม้ทารก'];
+  const hit = risk.checkRisk(bad, 'knowledge', 'kids_perfume').find((i) => i.level === 'block');
+  assert.match(hit.field, /หน้า 2/);
+  const split = set(['ฟันขาวขึ้น', 'ภายใน 3 วัน', 'ทัก']);
+  assert.ok(risk.checkRisk(split, 'knowledge', 'teeth_whitening').length > 0, 'claim split over two pages');
+});
+test('carousel draft: page count is fixed and unsafe lines are emptied', () => {
+  const s = (headline, points = []) => ({ headline, sub: '', points });
+  const read = (slides, n) => prompts.readDraft(JSON.stringify({ slides, cta: 'ทัก' }), n).slides.map((x) => x.headline);
+  assert.deepEqual(read([s('ปก'), s('จบ')], 4), ['ปก', '', '', 'จบ']);
+  assert.deepEqual(read([s('ปก'), s('1'), s('2'), s('3'), s('จบ')], 3), ['ปก', '1', 'จบ']);
+  assert.equal(prompts.readDraft('nope', 3), null);
+  assert.equal(prompts.readDraft('{"slides":"x"}', 3), null);
+  const d = prompts.readDraft(JSON.stringify({ slides: [s('หอมนาน 12 ชั่วโมง'), s('ฉีดที่ปกเสื้อ', ['อ่อนโยนแม้ทารก', 'ไม่ฉุน']), { headline: 5, points: 'x' }], cta: 'รับส่วนลด' }), 3);
+  const r = prompts.cleanDraft(d, 'วิธีฉีดน้ำหอม', 'kids_perfume', null);
+  assert.deepEqual(r.draft, { slides: [s(''), s('ฉีดที่ปกเสื้อ', ['ไม่ฉุน']), s('')], cta: '' });
+  assert.equal(r.dropped.length, 3);
+});
+test('carousel prompt never carries old prices from the Brand Card', () => {
+  const p = prompts.buildCarouselPrompt({ name: 'A', usp: 'ลด 30% วันนี้', offer: 'โปรลับ 111', notes: '333' }, { category: 'teeth_whitening', pages: 8, topic: 'ดูแลฟัน', facts: '' });
+  assert.doesNotMatch(p.user, /30%|111|333/);
+  assert.match(p.system, /8 หน้า/);
+  assert.match(p.system, /ห้ามสื่อว่าขาวทันที/);
+});

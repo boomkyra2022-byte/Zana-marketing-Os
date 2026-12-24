@@ -14,7 +14,7 @@ export interface RenderResult {
   shrunk: string[]; // areas drawn smaller than requested so the text fits
 }
 interface Rect { x: number; y: number; w: number; h: number }
-type BlockKey = 'headline' | 'sub' | 'points' | 'steps' | 'price' | 'cta' | 'quote' | 'source' | 'contact';
+type BlockKey = 'number' | 'cards' | 'headline' | 'sub' | 'points' | 'steps' | 'price' | 'cta' | 'quote' | 'source' | 'contact';
 interface Region { rect: Rect; blocks: BlockKey[]; bg: string; align?: 'left' | 'center'; valign?: 'top' | 'center' | 'bottom'; name: string }
 interface Layout { fills: { rect: Rect; color: string; radius?: number }[]; image: (Rect & { radius?: number }) | null; logo: Rect; logoAlign: 'left' | 'center'; regions: Region[] }
 interface Block { h: number; lines?: number; draw: (x: number, y: number) => void }
@@ -261,8 +261,13 @@ function layoutFor(template: PostTemplate, size: PostSize, hasImage: boolean, c:
   };
 }
 
-export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplate; category: PostCategory; size: PostSize; images: PostImages }): RenderResult {
-  const { doc, template, category, size, images } = args;
+// One page of a carousel. The cover and the CTA page are drawn like a post.
+export interface PageInfo { index: number; total: number; numbered: boolean }
+
+export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplate; category: PostCategory; size: PostSize; images: PostImages; page?: PageInfo }): RenderResult {
+  const { doc, template, category, size, images, page } = args;
+  const last = !!page && page.index === page.total - 1;
+  const inner = !!page && page.index > 0 && !last; // content page
   const { w: W, h: H } = POST_SIZES[size];
   const ratio = doc.senior ? 7 : 4.5;
   const bg = doc.senior ? '#ffffff' : doc.brand.background;
@@ -276,6 +281,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
 
   const look = doc.look ?? 'classic';
   const modern = look !== 'classic';
+  const dark = look === 'poster' && !inner; // text sits on the deep brand color
 
   const setFont = (px: number, bold: boolean) => {
     ctx.font = `${bold ? 700 : 400} ${px}px "${family}"`;
@@ -325,7 +331,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       if (!doc.headline.trim()) return null;
       if (modern) {
         const px = template === 'review' ? 62 : narrow ? 80 : size === 'square' ? 88 : 98;
-        return textBlock(doc.headline, { px: px * hs, min: doc.senior ? 48 : 42, f, bold: true, color: look === 'poster' ? ink : readable(doc.brand.primary, region.bg, Math.max(ratio, 6)), title: readable(doc.brand.accent, region.bg, ratio), width: w, align });
+        return textBlock(doc.headline, { px: px * hs, min: doc.senior ? 48 : 42, f, bold: true, color: dark ? ink : readable(doc.brand.primary, region.bg, Math.max(ratio, 6)), title: readable(doc.brand.accent, region.bg, ratio), width: w, align });
       }
       const base = template === 'review' ? 52 : narrow ? 66 : size === 'story' ? 88 : 80;
       const color = region.bg === primary ? ink : readable(doc.brand.primary, region.bg, ratio);
@@ -335,23 +341,43 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       if (!doc.sub.trim()) return null;
       return textBlock(doc.sub, { px: 36 * bs, min: minBody, f, color: ink, width: w, align });
     }
-    if (key === 'points' || key === 'steps') {
+    if (key === 'number') {
+      if (!inner || !page?.numbered) return null;
+      const text = String(page.index).padStart(2, '0');
+      const px = Math.round((narrow ? 130 : 170) * f);
+      setFont(px, true);
+      const m = ctx.measureText('0');
+      const asc = m.actualBoundingBoxAscent;
+      const tw = ctx.measureText(text).width;
+      return {
+        h: asc + 12,
+        draw: (x, y) => {
+          setFont(px, true);
+          ctx.fillStyle = readable(doc.brand.accent, region.bg, 3);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(text, align === 'center' ? x + (w - tw) / 2 : x, y + asc);
+        }
+      };
+    }
+    if (key === 'points' || key === 'steps' || key === 'cards') {
       const items = doc.points.filter((p) => p.trim());
       if (!items.length) return null;
       const numbered = key === 'steps';
+      const boxed = key !== 'points';
       const mark = (numbered ? 60 : 44) * Math.max(1, Math.min(bs, 1.3)) * Math.max(f, 0.75);
-      const pad = numbered ? 20 * f : 0;
-      const gap = (numbered ? 16 : 10) * f;
-      const inner = w - mark - 20 - pad * 2;
-      const rows = items.map((t) => textBlock(t, { px: (numbered ? 38 : 36) * bs, min: minBody, f, bold: numbered, color: numbered ? inkOn(cardColor) : ink, width: inner }));
+      const pad = boxed ? 20 * f : 0;
+      const gap = (boxed ? 16 : 10) * f;
+      const textW = w - mark - 20 - pad * 2;
+      const rows = items.map((t) => textBlock(t, { px: (numbered ? 38 : 36) * bs, min: minBody, f, bold: numbered, color: boxed ? inkOn(cardColor) : ink, width: textW }));
       const hOf = (b: Block) => Math.max(b.h, mark) + pad * 2;
       return {
         h: rows.reduce((a, b) => a + hOf(b), 0) + gap * (rows.length - 1),
         draw: (x, y) => {
-          if (align === 'center' && !numbered) x += Math.max(0, (inner - Math.max(...rows.map((b) => b.width))) / 2);
+          if (align === 'center' && !boxed) x += Math.max(0, (textW - Math.max(...rows.map((b) => b.width))) / 2);
           rows.forEach((b, i) => {
             const h = hOf(b);
-            if (numbered) {
+            if (boxed) {
               roundRect(ctx, { x, y, w, h }, 24);
               ctx.fillStyle = cardColor;
               ctx.fill();
@@ -411,7 +437,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     if (key === 'cta') {
       if (!doc.cta.trim()) return null;
       const pad = 36 * f;
-      const fill = look === 'poster' ? accent : primary;
+      const fill = dark ? accent : primary;
       const t = textBlock(doc.cta, { px: 38 * bs, min: minBody, f, bold: true, color: inkOn(fill), width: w - pad * 2 });
       const bw = t.width + pad * 2;
       const h = t.h + 24 * f;
@@ -457,7 +483,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     }
     // contact footer + the fixed age line for kids' perfume
     const parts: Block[] = [];
-    const contact = doc.brand.contact.trim() || (modern ? displayName(doc.brand.name) : doc.brand.name.trim());
+    const contact = page && !last ? `เลื่อนอ่านต่อ  ${page.index + 1}/${page.total}  »` : doc.brand.contact.trim() || (modern ? displayName(doc.brand.name) : doc.brand.name.trim());
     if (contact) parts.push(textBlock(contact, { px: (modern ? 30 : 34) * seniorK, min: 26, f, bold: true, color: ink, width: w, align: modern ? align : 'center' }));
     if (category === 'kids_perfume') parts.push(textBlock('สำหรับเด็กอายุ 2 ปีขึ้นไป', { px: 28 * seniorK, min: 26, f, color: ink, width: w, align: modern ? align : 'center' }));
     return {
@@ -471,6 +497,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     };
   }
 
+  if (inner && look === 'poster') return drawSlide();
   if (modern) return drawLook();
 
   const layout = layoutFor(template, size, !!images.photo, { primary, bg, card: cardColor });
@@ -578,7 +605,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     const tint = poster ? mix(deep, doc.brand.primary, doc.senior ? 0.1 : 0.28) : soft;
     // Colors are checked against the worst background a letter can land on.
     const behind = poster && photo ? mix(deep, doc.senior ? '#000000' : '#ffffff', 0.14) : tint;
-    const keys: BlockKey[] = template === 'promo' ? ['headline', 'sub', 'points', 'price', 'cta'] : template === 'knowledge' ? ['headline', 'sub', 'steps', 'cta'] : ['headline', 'sub', 'quote', 'source', 'cta'];
+    const keys: BlockKey[] = inner ? ['number', 'headline', 'sub', 'cards'] : template === 'promo' ? ['headline', 'sub', 'points', 'price', 'cta'] : template === 'knowledge' ? ['headline', 'sub', 'steps', 'cta'] : ['headline', 'sub', 'quote', 'source', 'cta'];
     // Story: keep everything out of the top 250px and bottom 300px.
     const bottom = story ? 1600 : H - 44;
     const side = !poster && size === 'square' && !!photo;
@@ -631,7 +658,7 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
     if (f === 1) {
       for (let g = 1.05; g <= 1.4; g += 0.05) {
         const next = build(g);
-        if (next.h > region.rect.h * (poster && photo ? 0.55 : 0.62) || next.blocks[0]?.lines !== main.blocks[0]?.lines) break;
+        if (next.h > region.rect.h * (poster && photo ? 0.55 : 0.62) || (last ? false : page ? next.blocks.some((b, i) => b.lines !== main.blocks[i]?.lines) : next.blocks[0]?.lines !== main.blocks[0]?.lines)) break;
         main = next;
       }
     }
@@ -693,8 +720,29 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       if (!side) sparkle(ctx, arch.x + arch.w + 30, arch.y + arch.h - 90, 30, star);
     }
 
-    // logo
-    const mid = !(poster && photo) && !side;
+    drawLogo(logoY, logoH, !(poster && photo) && !side, round);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(region.rect.x - 12, region.rect.y - 12, region.rect.w + 24, region.rect.h + 24);
+    ctx.clip();
+    let y = textY;
+    for (const b of main.blocks) {
+      b.draw(region.rect.x, y);
+      y += b.h + gap;
+    }
+    ctx.restore();
+
+    if (foot) {
+      const line = align === 'center' ? { x: W / 2 - 60, w: 120 } : { x: 64, w: 96 };
+      ctx.fillStyle = readable(doc.brand.accent, behind, 3);
+      ctx.fillRect(line.x, footY - 14, line.w, 5);
+      foot.draw(footRegion.rect.x, footY);
+    }
+    ctx.restore();
+    return { overflow, shrunk };
+  }
+
+  function drawLogo(logoY: number, logoH: number, mid: boolean, round: boolean) {
     if (images.logo) {
       const plate = round ? 6 : 14;
       const s = Math.min(((round ? logoH : 360) - plate * 2) / images.logo.width, (logoH - plate * 2) / images.logo.height);
@@ -735,24 +783,124 @@ export function renderPost(ctx: Ctx, args: { doc: PostDoc; template: PostTemplat
       ctx.fill();
       t.draw(x + 28, y + 10);
     }
+  }
+
+  // ---- 'poster' look, content page of a carousel: light, one idea per page ----
+  function drawSlide(): RenderResult {
+    const story = size === 'story';
+    const square = size === 'square';
+    const photo = images.photo;
+    const round = !!images.logo && isRoundLogo(ctx, images.logo);
+    const { index, total } = page!;
+    const tint = mix(bg, doc.brand.primary, doc.senior ? 0.05 : 0.14);
+    const side = square && !!photo;
+    const footY = story ? 1560 : H - 84;
+    const pic: Rect | null = !photo ? null : side ? { x: 620, y: 0, w: W - 620, h: H } : { x: 0, y: 0, w: W, h: story ? 860 : 600 };
+    const logoY = story ? 262 : 48;
+    const logoH = photo ? 116 : 104;
+    const w = side ? 500 : W - 128;
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    const age = category === 'kids_perfume' ? textBlock('สำหรับเด็กอายุ 2 ปีขึ้นไป', { px: 28 * seniorK, min: 26, f: 1, color: doc.senior ? '#000000' : inkOn(tint), width: w }) : null;
+    const textBottom = footY - 28 - (age ? age.h + 8 : 0);
+
+    const region: Region = { name: 'เนื้อหาหลัก', rect: { x: 64, y: 0, w, h: 0 }, blocks: ['number', 'headline', 'sub', 'cards'], bg: tint };
+    const place = () => {
+      region.rect.y = pic && !side ? pic.h + 36 : logoY + logoH + 32;
+      region.rect.h = textBottom - region.rect.y;
+    };
+    place();
+    const gap = 22;
+    const build = (f: number) => {
+      const blocks = region.blocks.map((k) => makeBlock(k, region, f)).filter((b): b is Block => !!b);
+      return { blocks, h: blocks.reduce((a, b) => a + b.h, 0) + gap * Math.max(0, blocks.length - 1) };
+    };
+    let f = 1;
+    let main = build(f);
+    const fit = () => {
+      f = 1;
+      main = build(f);
+      while (main.h > region.rect.h && f > 0.5) main = build((f -= 0.04));
+    };
+    fit();
+    while (pic && !side && f < 0.98 && pic.h - 40 >= (story ? 480 : 320)) {
+      pic.h -= 40;
+      place();
+      fit();
+    }
+    if (f === 1) {
+      for (let g = 1.05; g <= 1.5; g += 0.05) {
+        const next = build(g);
+        if (next.h > region.rect.h * 0.8) break;
+        main = next;
+      }
+    }
+    if (main.h > region.rect.h + 0.5) overflow.push(region.name);
+    else if (f < 0.99) shrunk.push(region.name);
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    // Each circle is cut by the page edge and finished on the next page, so
+    // the set reads as one long picture while swiping.
+    ctx.fillStyle = tint;
+    const circle = (seam: number, x: number) => {
+      if (seam < 1 || seam > total - 3) return; // content pages only
+      ctx.beginPath();
+      ctx.arc(x, H * (seam % 2 ? 0.78 : 0.3), W * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    };
+    circle(index - 1, 0);
+    circle(index, W);
+
+    if (pic && photo) {
+      ctx.save();
+      if (side) roundRect(ctx, { x: pic.x, y: 0, w: pic.w + 80, h: H }, 0);
+      else roundRect(ctx, { x: 0, y: -80, w: W, h: pic.h + 80 }, 56);
+      ctx.clip();
+      ctx.fillStyle = mix(bg, doc.brand.primary, 0.2);
+      ctx.fillRect(pic.x, pic.y, pic.w, pic.h);
+      const p = placeImage(photo.width, photo.height, pic, doc.focus[size], doc.image_fit);
+      ctx.drawImage(photo, p.x, p.y, p.w, p.h);
+      ctx.restore();
+    }
+    drawLogo(logoY, logoH, false, round);
 
     ctx.save();
     ctx.beginPath();
-    ctx.rect(region.rect.x - 12, region.rect.y - 12, region.rect.w + 24, region.rect.h + 24);
+    ctx.rect(region.rect.x - 12, region.rect.y - 12, w + 24, region.rect.h + 24);
     ctx.clip();
-    let y = textY;
+    let y = region.rect.y + Math.max(0, (region.rect.h - main.h) / 2);
     for (const b of main.blocks) {
       b.draw(region.rect.x, y);
       y += b.h + gap;
     }
     ctx.restore();
 
-    if (foot) {
-      const line = align === 'center' ? { x: W / 2 - 60, w: 120 } : { x: 64, w: 96 };
-      ctx.fillStyle = readable(doc.brand.accent, behind, 3);
-      ctx.fillRect(line.x, footY - 14, line.w, 5);
-      foot.draw(footRegion.rect.x, footY);
+    // progress line + arrow
+    age?.draw(64, footY - 20 - age.h);
+    const barW = w - 90;
+    const step = barW / total;
+    for (let i = 0; i < total; i++) {
+      roundRect(ctx, { x: 64 + i * step, y: footY + 18, w: step - 8, h: 8 }, 4);
+      ctx.fillStyle = i <= index ? readable(doc.brand.accent, tint, 3) : mix(tint, doc.brand.primary, 0.3);
+      ctx.fill();
     }
+    const ax = 64 + w - 8;
+    ctx.beginPath();
+    ctx.moveTo(ax - 50, footY + 22);
+    ctx.lineTo(ax, footY + 22);
+    ctx.moveTo(ax - 18, footY + 6);
+    ctx.lineTo(ax, footY + 22);
+    ctx.lineTo(ax - 18, footY + 38);
+    ctx.strokeStyle = readable(doc.brand.primary, tint, 4.5);
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
     ctx.restore();
     return { overflow, shrunk };
   }

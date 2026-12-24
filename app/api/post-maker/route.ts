@@ -3,15 +3,16 @@ import { z } from 'zod';
 import { AIProviderError, callOpenAIJSON } from '@/lib/ai/openai';
 import { requireNonViewer } from '@/lib/auth/guards';
 import { checkRisk, issueKey, missingForApproval, safeHeadline } from '@/lib/post-maker/risk';
-import { docSchema, duplicateDoc, imagePathSchema, kitSchema, pathClientId, POST_BUCKET, type PostDoc, type StudioDesign } from '@/lib/post-maker/types';
+import { docFiles, docSchema, duplicateDoc, imagePathSchema, kitSchema, pathClientId, MAX_SLIDES, MIN_SLIDES, POST_BUCKET, type PostCategory, type PostDoc, type StudioDesign } from '@/lib/post-maker/types';
 import { createClient } from '@/lib/supabase/server';
-import { buildHeadlinePrompt, typedText } from '@/prompts/post-maker';
+import { buildCarouselFix, buildCarouselPrompt, buildHeadlinePrompt, cleanDraft, readDraft, typedText } from '@/prompts/post-maker';
 import type { StudioClient } from '@/types/database';
 
 // Post Maker — one route.ts for designs, uploads, brand kit and AI headlines
 // (keeps the Vercel function count down, same reasoning as content-studio).
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60; // a carousel draft can take two AI calls
 
 const uuid = z.string().uuid();
 const template = z.enum(['promo', 'knowledge', 'review']);
@@ -22,6 +23,10 @@ const postSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('duplicate'), id: uuid }),
   z.object({ action: z.literal('upload'), client_id: uuid, ext: z.enum(['png', 'jpg', 'webp']) }),
   z.object({ action: z.literal('kit'), client_id: uuid, kit: kitSchema }),
+  z.object({
+    action: z.literal('carousel'), client_id: uuid, category, pages: z.number().int().min(MIN_SLIDES).max(MAX_SLIDES),
+    topic: z.string().trim().min(3).max(300), facts: z.string().trim().max(3000)
+  }),
   z.object({ action: z.literal('headlines'), client_id: uuid, template, category, content: docSchema })
 ]);
 const patchSchema = z.discriminatedUnion('action', [
@@ -41,7 +46,7 @@ const CONFLICT = 'งานนี้ถูกแก้จากที่อื�
 const WRONG_BRAND = 'รูปหรือโลโก้ไม่ใช่ของแบรนด์นี้';
 
 // Every file used in a post must live in that brand's own folder.
-const ownFiles = (doc: PostDoc, clientId: string) => [doc.image_path, doc.brand.logo_path].every((p) => !p || pathClientId(p) === clientId);
+const ownFiles = (doc: PostDoc, clientId: string) => docFiles(doc).every((p) => pathClientId(p) === clientId);
 
 async function session() {
   const supabase = createClient();
@@ -133,6 +138,7 @@ export async function POST(request: Request) {
   const { data: client, error } = await supabase.from('studio_clients').select('*').eq('id', input.client_id).maybeSingle();
   if (error) return dbFail(error.message);
   if (!client) return fail('ไม่พบแบรนด์', 404);
+  if (input.action === 'carousel') return draftCarousel(client as StudioClient, input);
   if (input.template === 'review' && !input.content.review.text.trim()) return fail('ใส่ข้อความรีวิวจริงก่อน AI จึงจะสรุปพาดหัวได้', 400);
   try {
     const prompt = buildHeadlinePrompt(client as StudioClient, input.content, input.template, input.category);
@@ -159,6 +165,34 @@ export async function POST(request: Request) {
   } catch (err) {
     if (err instanceof AIProviderError) return fail(err.message, err.status);
     console.error('[post-maker headlines]', err);
+    return fail('เกิดข้อผิดพลาด ลองอีกครั้ง');
+  }
+}
+
+async function draftCarousel(client: StudioClient, input: { category: PostCategory; pages: number; topic: string; facts: string }) {
+  const started = Date.now();
+  try {
+    const prompt = buildCarouselPrompt(client, input);
+    const typed = `${input.topic}\n${input.facts}`;
+    const ask = async (user: string) => readDraft((await callOpenAIJSON({ system: prompt.system, user, temperature: 0.7, timeoutMs: 25000 })).text, input.pages);
+    const clean = (d: ReturnType<typeof readDraft>) => (d ? cleanDraft(d, typed, input.category, client.banned) : null);
+    const first = await ask(prompt.user);
+    let best = clean(first);
+    // Lines with an unknown number, an offer or a risky claim are emptied. One
+    // more round asks for a rewrite of exactly those lines.
+    if ((!best || best.dropped.length) && Date.now() - started < 28000) {
+      try {
+        const second = clean(await ask(best && first ? buildCarouselFix(prompt.user, first, best.dropped) : prompt.user));
+        if (second && (!best || second.dropped.length < best.dropped.length)) best = second;
+      } catch (err) {
+        if (!best) throw err; // the first draft is still usable
+      }
+    }
+    if (!best || !best.draft.slides.some((s) => s.headline)) return fail('AI ร่าง Carousel ที่ผ่านกฎเนื้อหาไม่ได้ ลองเพิ่มข้อมูลจริงแล้วกดใหม่', 422);
+    return NextResponse.json({ ...best.draft, dropped: best.dropped.length });
+  } catch (err) {
+    if (err instanceof AIProviderError) return fail(err.message, err.status);
+    console.error('[post-maker carousel]', err);
     return fail('เกิดข้อผิดพลาด ลองอีกครั้ง');
   }
 }
