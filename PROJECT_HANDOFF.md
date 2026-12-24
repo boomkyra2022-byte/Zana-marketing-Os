@@ -70,7 +70,7 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 จาก Brand Card เดิม (`studio_clients`) บน branch `feat/post-maker`
 
 - **ต้องรัน `supabase/migrations/0038_post_maker.sql` ก่อน merge** (เพิ่มคอลัมน์ชุดแบรนด์ใน `studio_clients`, ตาราง `studio_designs`,
-  bucket private `post-maker`) — ยังไม่ได้รันบน production
+  bucket private `post-maker`) — ผู้ใช้รันบน production แล้ว 2026-12-23
 - ไฟล์หลัก: `components/post-maker-client.tsx`, `components/brand-kit-form.tsx` (ใช้ในแท็บ Brand Card ของ Content Studio ด้วย),
   `app/api/post-maker/route.ts`, `lib/post-maker/` (types, risk, render, browser), `prompts/post-maker.ts`, ฟอนต์ใน `public/fonts/post-maker/`
 - ภาพวาดด้วย Canvas ขนาดจริงในเบราว์เซอร์ Preview กับ PNG คือ canvas เดียวกัน; ข้อความ/โลโก้วาดด้วยโค้ด AI เสนอเฉพาะพาดหัว
@@ -78,6 +78,10 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
   ผู้อนุมัติ = ทุก role ที่ไม่ใช่ viewer; ช่องโปรใน Brand Card ไม่ถูกส่งให้ AI; ทำสำเนาแล้วราคา/โปรว่าง
 - ทดสอบ: `node --test tests/post-maker.test.cjs` + ทดสอบทั้งหน้าใน Chrome กับ Supabase จำลองในเครื่อง — **ยังไม่ได้ทดสอบกับ Supabase จริง, OpenAI จริง และมือถือจริง**
 - ข้อจำกัด: ลบงานแล้วไฟล์รูปยังอยู่ใน Storage (งานสำเนาอาจใช้รูปเดียวกัน)
+- **อัปเดต 2026-12-23** (branch `feat/post-maker-design`, ไม่มี migration ใหม่): ดีไซน์ "เต็มภาพ" / "กรอบโค้ง" (`doc.look`; งานเก่าไม่มีค่า = แบบเดิม),
+  ฟอนต์ Sarabun, หน้ารวมลูกค้า (`components/client-board.tsx`: เพิ่ม ค้นหา นับงานรออนุมัติ), Export/Import Brand Card เป็น JSON
+  (`lib/post-maker/brand-json.ts`; โลโก้ฝังในไฟล์, ค่าเริ่มต้นไม่เขียนทับลูกค้าเดิม), รายการงานโหลดเฉพาะหัวข้อ เนื้อหาโหลดตอนเปิด
+- พนักงานทุกคนที่ล็อกอินเห็นลูกค้าทุกเจ้า ยังไม่มีการแยกสิทธิ์รายลูกค้า
 - เฟส 2 (ยังไม่ทำ): Carousel 8 หน้า, Infographic, ตรวจ/รีเมกโพสต์เก่า, Export PPTX
 
 ## 4. รายการที่ต้องเช็ค/ทำต่อ (pending)
@@ -116,7 +120,7 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 
 ## 6. Migration ล่าสุดที่มีอยู่
 
-ล่าสุดคือ `0038_post_maker.sql` (Post Maker — ยังไม่ได้รันบน production) เลขก่อนหน้าคือ `0037_style_library_j.sql`
+ล่าสุดคือ `0038_post_maker.sql` (Post Maker — รันบน production แล้ว 2026-12-23) เลขก่อนหน้าคือ `0037_style_library_j.sql`
 
 บันทึกเดิม: `0001` ถึง `0023` (`0023_video_prompt_studio.sql` เป็นล่าสุด — ยังไม่ยืนยันว่ารันใน Supabase
 SQL Editor แล้วหรือยัง) — ทุกไฟล์อยู่ใน `supabase/migrations/` รันผ่าน Supabase SQL Editor
