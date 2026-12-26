@@ -125,3 +125,9 @@ push/deploy สำเร็จหรือยัง แล้วลองเข�
 บันทึกเดิม: `0001` ถึง `0023` (`0023_video_prompt_studio.sql` เป็นล่าสุด — ยังไม่ยืนยันว่ารันใน Supabase
 SQL Editor แล้วหรือยัง) — ทุกไฟล์อยู่ใน `supabase/migrations/` รันผ่าน Supabase SQL Editor
 ด้วยตัวเองทั้งหมดตามลำดับเลข
+
+## Post Maker: Carousel (2026-12-24, branch feat/post-maker-carousel)
+- No migration. A carousel is a `studio_designs` row with template `knowledge` and `content.carousel = { size, numbered, slides[3..10] }`; the list reads `kind:content->carousel->>size`.
+- `slideDoc(doc, i)` turns one page into an ordinary PostDoc. Cover and CTA page use the normal look; content pages of the "poster" look use `drawSlide` in `lib/post-maker/render.ts`. Single posts must stay pixel-identical when this file changes (approved posts are redrawn on download).
+- Price, promo and CTA live on the doc and are drawn on the last page only. Risk rules run on every page, in the browser and again on approve.
+- AI draft: `POST /api/post-maker` action `carousel`; lines with untyped numbers, offers or risky claims are emptied after at most two AI calls.

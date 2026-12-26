@@ -53,8 +53,30 @@ export type Focus = z.infer<typeof focusSchema>;
 
 const fontSchema = z.string().refine(isPostFont).transform((v) => v as PostFont);
 
+// Carousel: first page = cover, last page = CTA, content pages in between. It is
+// stored inside the post's own content (template 'knowledge'), so approval,
+// copies and access rules are the ones every other post already has.
+export const MIN_SLIDES = 3;
+export const MAX_SLIDES = 10;
+const slideSchema = z.object({
+  headline: z.string().max(300),
+  sub: z.string().max(400),
+  points: z.array(z.string().max(300)).max(MAX_POINTS),
+  image_path: imagePathSchema.nullable(),
+  image_fit: z.enum(['cover', 'contain']),
+  focus: focusSchema
+});
+export type Slide = z.infer<typeof slideSchema>;
+export const carouselSchema = z.object({
+  size: z.enum(['square', 'portrait', 'story']), // every page of one set has the same size
+  numbered: z.boolean(),
+  slides: z.array(slideSchema).min(MIN_SLIDES).max(MAX_SLIDES)
+});
+export type Carousel = z.infer<typeof carouselSchema>;
+
 export const docSchema = z.object({
   v: z.literal(1),
+  carousel: carouselSchema.optional(),
   look: z.enum(['poster', 'frame', 'classic']).optional(),
   brand: z.object({
     name: z.string().max(200),
@@ -108,7 +130,9 @@ export interface StudioDesign {
 }
 
 // What the lists need. The content of a post is loaded when it is opened.
-export type DesignMeta = Pick<StudioDesign, 'id' | 'client_id' | 'title' | 'template' | 'status' | 'updated_at'>;
+// `kind` is filled only for a carousel.
+export type DesignMeta = Pick<StudioDesign, 'id' | 'client_id' | 'title' | 'template' | 'status' | 'updated_at'> & { kind?: string | null };
+export const metaOf = (d: StudioDesign): DesignMeta => ({ id: d.id, client_id: d.client_id, title: d.title, template: d.template, status: d.status, updated_at: d.updated_at, kind: d.content.carousel?.size ?? null });
 
 export interface BrandSource {
   name: string;
@@ -156,6 +180,33 @@ export function emptyDoc(c: BrandSource): PostDoc {
     image_path: null,
     image_fit: 'cover',
     focus: { square: f(), portrait: f(), story: f() }
+  };
+}
+
+export const emptySlide = (): Slide => ({ headline: '', sub: '', points: [], image_path: null, image_fit: 'cover', focus: { x: 0.5, y: 0.5, zoom: 1 } });
+export const emptyCarousel = (pages = 8): Carousel => ({ size: 'portrait', numbered: true, slides: Array.from({ length: pages }, emptySlide) });
+export const pageName = (i: number, total: number) => (i === 0 ? 'ปก' : i === total - 1 ? 'CTA' : 'เนื้อหา');
+export const docFiles = (doc: PostDoc) => [doc.brand.logo_path, doc.image_path, ...(doc.carousel?.slides ?? []).map((s) => s.image_path)].filter((p): p is string => !!p);
+
+// One page as an ordinary post, so the renderer has a single input shape.
+// Price, promo and CTA belong to the last page only.
+export function slideDoc(doc: PostDoc, i: number): PostDoc {
+  const { slides } = doc.carousel!;
+  const s = slides[i];
+  const last = i === slides.length - 1;
+  return {
+    ...doc,
+    carousel: undefined,
+    look: doc.look === 'frame' ? 'frame' : 'poster',
+    headline: s.headline,
+    sub: s.sub,
+    points: s.points,
+    price: last ? doc.price : '',
+    promo: last ? doc.promo : '',
+    cta: last ? doc.cta : '',
+    image_path: s.image_path,
+    image_fit: s.image_fit,
+    focus: { square: s.focus, portrait: s.focus, story: s.focus }
   };
 }
 

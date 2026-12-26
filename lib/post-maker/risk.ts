@@ -79,6 +79,19 @@ export function bannedTerms(banned: string | null | undefined): string[] {
 }
 
 export function docFields(doc: PostDoc, template: PostTemplate): { field: string; text: string }[] {
+  if (doc.carousel) {
+    return [
+      ...doc.carousel.slides.flatMap((s, i) => [
+        { field: `หน้า ${i + 1} พาดหัว`, text: s.headline },
+        { field: `หน้า ${i + 1} ข้อความรอง`, text: s.sub },
+        ...s.points.map((text, j) => ({ field: `หน้า ${i + 1} จุดเด่นข้อ ${j + 1}`, text }))
+      ]),
+      { field: 'CTA', text: doc.cta },
+      { field: 'ราคา', text: doc.price },
+      { field: 'โปร', text: doc.promo },
+      { field: 'ช่องทางติดต่อ', text: doc.brand.contact }
+    ].filter((x) => x.text.trim());
+  }
   const f = [
     { field: 'พาดหัว', text: doc.headline },
     { field: 'ข้อความรอง', text: doc.sub },
@@ -129,8 +142,11 @@ export const issueKey = (i: RiskIssue) => `${i.field}: ${i.match} — ${i.messag
 // Missing facts that stop approval no matter what the wording says.
 export function missingForApproval(doc: PostDoc, template: PostTemplate): string[] {
   const out: string[] = [];
-  if (!doc.headline.trim()) out.push('ยังไม่ได้ใส่พาดหัว');
-  if (template === 'review') {
+  if (doc.carousel) {
+    const empty = doc.carousel.slides.flatMap((s, i) => (s.headline.trim() ? [] : [i + 1]));
+    if (empty.length) out.push(`ยังไม่ได้ใส่พาดหัวหน้า ${empty.join(', ')}`);
+  } else if (!doc.headline.trim()) out.push('ยังไม่ได้ใส่พาดหัว');
+  if (!doc.carousel && template === 'review') {
     if (!doc.review.text.trim()) out.push('ยังไม่ได้ใส่ข้อความรีวิวจริง');
     if (!doc.review.source.trim()) out.push('ยังไม่ได้ระบุที่มาของรีวิว');
     if (!doc.review.consent) out.push('ยังไม่ได้ยืนยันว่าเป็นรีวิวจริงและได้รับอนุญาต');
